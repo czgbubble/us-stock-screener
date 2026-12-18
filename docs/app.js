@@ -709,6 +709,21 @@
       .join("");
   }
 
+  function getExcludedReason(ticker) {
+    const tk = normTicker(ticker);
+    if (Object.prototype.hasOwnProperty.call(STATE.localExcluded, tk)) {
+      return STATE.localExcluded[tk] || "";
+    }
+    if (
+      STATE.useRepoExclusions &&
+      Object.prototype.hasOwnProperty.call(STATE.repoExcluded, tk) &&
+      !STATE.unexcludedRepo.has(tk)
+    ) {
+      return STATE.repoExcluded[tk] || "";
+    }
+    return "";
+  }
+
   function renderExclusionModalList() {
     const wrap = $("exclude-list-wrap");
     const q = ($("input-search-excluded").value || "").trim().toLowerCase();
@@ -742,7 +757,10 @@
               ${srcBadge}
               <span class="exclude-reason" title="${escHtml(desc)}">${escHtml(desc)}</span>
             </div>
-            <button type="button" class="btn btn-text btn-sm" data-restore="${escHtml(tk)}">恢复</button>
+            <div class="exclude-row-actions">
+              <button type="button" class="btn btn-text btn-sm" data-edit-reason="${escHtml(tk)}">改原因</button>
+              <button type="button" class="btn btn-text btn-sm" data-restore="${escHtml(tk)}">恢复</button>
+            </div>
           </div>`;
       })
       .join("");
@@ -1054,6 +1072,7 @@
       const dyClass = s.dy > 0 ? "" : "val-muted";
       const fav = isTickerFavorite(s.t);
       const excluded = isTickerExcluded(s.t);
+      const exReason = excluded ? getExcludedReason(s.t) : "";
 
       return `
         <tr data-ticker="${escHtml(s.t)}">
@@ -1064,6 +1083,11 @@
                 <span class="exchange-badge">${escHtml(s.x || "US")}</span>
               </div>
               <span class="company-name" title="${escHtml(s.n)}">${escHtml(s.n)}</span>
+              ${
+                excluded
+                  ? `<span class="row-excluded-reason" title="${escHtml(exReason || "已排除")}">已排除${exReason ? `：${escHtml(exReason)}` : ""}</span>`
+                  : ""
+              }
             </div>
           </td>
           <td><span class="sector-tag">${escHtml(s.s || "Other")}</span></td>
@@ -1131,6 +1155,7 @@
 
     const fav = isTickerFavorite(stock.t);
     const excluded = isTickerExcluded(stock.t);
+    const exReason = excluded ? getExcludedReason(stock.t) : "";
 
     const shDiff =
       stock.sh_curr !== null && stock.sh_prev !== null ? stock.sh_prev - stock.sh_curr : null;
@@ -1141,7 +1166,6 @@
           ? `净缩减 ${fmtShares(shDiff)}`
           : `净增发 ${fmtShares(Math.abs(shDiff))}`;
 
-    const cfNet = (stock.rep || 0) - (stock.iss || 0);
     const secUrl = stock.cik
       ? `https://www.sec.gov/edgar/browse/?CIK=${encodeURIComponent(stock.cik)}`
       : `https://www.sec.gov/edgar/searchedgar/companysearch`;
@@ -1157,6 +1181,15 @@
           ${excluded ? "✕ 已排除（点击恢复）" : "排除此股"}
         </button>
       </div>
+      ${
+        excluded
+          ? `
+      <div class="drawer-reason-banner">
+        <span class="drawer-reason-text"><strong>排除原因：</strong>${escHtml(exReason || "未填写原因")}</span>
+        <button type="button" class="btn btn-text btn-sm" id="btn-drawer-edit-reason">修改原因</button>
+      </div>`
+          : ""
+      }
 
       <div class="drawer-kpi-grid">
         <div class="kpi-box">
@@ -1289,6 +1322,10 @@
         openExcludeReasonModal(stock.t);
       }
     });
+    const editReasonBtn = $("btn-drawer-edit-reason");
+    if (editReasonBtn) {
+      editReasonBtn.addEventListener("click", () => openExcludeReasonModal(stock.t));
+    }
 
     $("drawer-backdrop").hidden = false;
     const drawer = $("detail-drawer");
@@ -1299,15 +1336,19 @@
   function openExcludeReasonModal(ticker) {
     const tk = normTicker(ticker);
     const stock = STATE.allStocks.find((s) => s.t === tk);
+    const existing = isTickerExcluded(tk) ? getExcludedReason(tk) : "";
     STATE.pendingExcludeTicker = tk;
-    $("exclude-reason-title").textContent = `排除 ${tk}`;
+    $("exclude-reason-title").textContent = existing ? `修改 ${tk} 排除原因` : `排除 ${tk}`;
     $("exclude-reason-subtitle").textContent = stock
       ? `${stock.n} · 净利率 ${fmtPct(stock.nm)} · 综合股息 ${fmtPct(getActiveTotalYield(stock))}`
       : tk;
     const input = $("input-quick-exclude-reason");
-    input.value = "";
+    input.value = existing;
     $("exclude-reason-modal-backdrop").hidden = false;
-    requestAnimationFrame(() => input.focus());
+    requestAnimationFrame(() => {
+      input.focus();
+      input.select();
+    });
   }
 
   function closeExcludeReasonModal() {
@@ -1746,6 +1787,11 @@
     $("input-search-excluded").addEventListener("input", renderExclusionModalList);
 
     $("exclude-list-wrap").addEventListener("click", (e) => {
+      const editBtn = e.target.closest("button[data-edit-reason]");
+      if (editBtn) {
+        openExcludeReasonModal(editBtn.dataset.editReason);
+        return;
+      }
       const btn = e.target.closest("button[data-restore]");
       if (!btn) return;
       restoreTicker(btn.dataset.restore, false);

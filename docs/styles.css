@@ -1895,3 +1895,45 @@ th.sortable:not(.active-sort) .sort-icon::after {
 .hist-fail {
   color: var(--negative);
 }
+
+/* Excluded Reason Display (Table Row & Detail Drawer) */
+.row-excluded-reason {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--negative-bg);
+  border: 1px solid #fecaca;
+  color: var(--negative);
+  font-size: 11px;
+  line-height: 1.4;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drawer-reason-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--negative-bg);
+  border: 1px solid #fecaca;
+  color: var(--negative);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.drawer-reason-text {
+  word-break: break-word;
+}
+
+.exclude-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}

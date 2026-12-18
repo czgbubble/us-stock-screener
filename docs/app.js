@@ -2,20 +2,28 @@
   "use strict";
 
   const LS_LOCAL_EXCLUDED = "us_screener_excluded_v1";
+  const LS_FAVORITES = "us_screener_favorites_v1";
   const LS_UNEXCLUDED_REPO = "us_screener_unexcluded_repo_v1";
   const LS_USE_REPO = "us_screener_use_repo_excluded_v1";
+  const LS_GIST_TOKEN = "us_screener_gist_token_v1";
+  const LS_GIST_ID = "us_screener_gist_id_v1";
+  const LS_GIST_FILENAME = "us_screener_gist_filename_v1";
+  const DEFAULT_GIST_FILENAME = "us_stock_screener_lists.json";
+
+  const HEART_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>`;
 
   const STATE = {
     allStocks: [],
     filtered: [],
     excludedInCurrentFilter: 0,
     meta: null,
-    mode: "sry", // "sry" (share reduction) | "cfby" (cash flow net buyback) | "dy" (dividend only)
+    mode: "sry", // "sry" | "cfby" | "dy"
     minNetMargin: 10,
     minTotalYield: 3,
     search: "",
     sector: "",
     minMarketCap: 0,
+    favoritesOnly: false,
     applyExclusions: true,
     useRepoExclusions: true,
     noDilutionOnly: false,
@@ -24,10 +32,19 @@
     sortDir: "desc",
     page: 1,
     pageSize: 50,
-    // Exclusion maps: ticker -> reason string
+    // Lists: ticker -> note/reason string
+    favorites: {},
     repoExcluded: {},
     localExcluded: {},
     unexcludedRepo: new Set(),
+    // Cloud Sync (GitHub Gist)
+    gistToken: "",
+    gistId: "",
+    gistFilename: DEFAULT_GIST_FILENAME,
+    syncState: "idle", // "idle" | "syncing" | "synced" | "error"
+    lastSyncedAt: null,
+    syncDebounceTimer: null,
+    // UI state
     activeDrawerTicker: null,
     lastUndoAction: null,
     toastTimer: null,
@@ -50,7 +67,10 @@
 
   const $ = (id) => document.getElementById(id);
 
-  // Format helpers
+  // =========================================================================
+  // Format Helpers
+  // =========================================================================
+
   function fmtMoney(val, currency = "USD") {
     if (val === null || val === undefined || Number.isNaN(val)) return "—";
     const sign = val < 0 ? "-" : "";
@@ -107,14 +127,21 @@
   }
 
   // =========================================================================
-  // Exclusion List Persistence & Flexible JSON Parser
+  // Local Persistence & Flexible JSON Parsing
   // =========================================================================
 
-  function loadLocalExclusions() {
+  function loadLocalStorage() {
     try {
-      const raw = localStorage.getItem(LS_LOCAL_EXCLUDED);
-      if (raw) {
-        const parsed = JSON.parse(raw);
+      const rawFav = localStorage.getItem(LS_FAVORITES);
+      if (rawFav) {
+        const parsed = JSON.parse(rawFav);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          STATE.favorites = parsed;
+        }
+      }
+      const rawExc = localStorage.getItem(LS_LOCAL_EXCLUDED);
+      if (rawExc) {
+        const parsed = JSON.parse(rawExc);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
           STATE.localExcluded = parsed;
         }
@@ -128,13 +155,17 @@
       if (rawUseRepo !== null) {
         STATE.useRepoExclusions = rawUseRepo === "true";
       }
+      STATE.gistToken = localStorage.getItem(LS_GIST_TOKEN) || "";
+      STATE.gistId = localStorage.getItem(LS_GIST_ID) || "";
+      STATE.gistFilename = localStorage.getItem(LS_GIST_FILENAME) || DEFAULT_GIST_FILENAME;
     } catch {
-      // Ignore storage errors (e.g., private browsing restrictions)
+      // Ignore storage errors
     }
   }
 
-  function saveLocalExclusions() {
+  function saveLocalStorage() {
     try {
+      localStorage.setItem(LS_FAVORITES, JSON.stringify(STATE.favorites));
       localStorage.setItem(LS_LOCAL_EXCLUDED, JSON.stringify(STATE.localExcluded));
       localStorage.setItem(LS_UNEXCLUDED_REPO, JSON.stringify([...STATE.unexcludedRepo]));
       localStorage.setItem(LS_USE_REPO, String(STATE.useRepoExclusions));
@@ -143,24 +174,18 @@
     }
   }
 
-  /**
-   * Parse user-supplied exclusion JSON in any of these formats:
-   *  1. ["VZ", "T", "INTC"]
-   *  2. {"VZ": "增长乏力", "INTC": "竞争恶化"}
-   *  3. [{"ticker": "VZ", "reason": "一般"}] (also accepts symbol / code / note)
-   *  4. {"excluded": <any of 1, 2, or 3>}
-   */
-  function parseExclusionJson(rawObj) {
-    const out = {};
-    let source = rawObj;
-    if (source && typeof source === "object" && !Array.isArray(source)) {
-      if (Array.isArray(source.excluded) || (source.excluded && typeof source.excluded === "object")) {
-        source = source.excluded;
-      } else if (Array.isArray(source.tickers)) {
-        source = source.tickers;
-      }
+  function saveGistConfig() {
+    try {
+      localStorage.setItem(LS_GIST_TOKEN, STATE.gistToken);
+      localStorage.setItem(LS_GIST_ID, STATE.gistId);
+      localStorage.setItem(LS_GIST_FILENAME, STATE.gistFilename || DEFAULT_GIST_FILENAME);
+    } catch {
+      // Ignore
     }
+  }
 
+  function parseTickerMap(source) {
+    const out = {};
     if (Array.isArray(source)) {
       for (const item of source) {
         if (typeof item === "string") {
@@ -186,15 +211,312 @@
           out[tk] = "";
         }
       }
-    } else {
-      throw new Error("无法识别的 JSON 格式，请提供数组或键值对象");
     }
-
     return out;
   }
 
+  /**
+   * Parse either:
+   *  - Combined format: { favorites: [...|{}], excluded: [...|{}] }
+   *  - Simple exclusion format: ["VZ", "T"] or {"VZ": "reason"} or [{"ticker": "VZ"}]
+   */
+  function parseListsJson(rawObj) {
+    if (
+      rawObj &&
+      typeof rawObj === "object" &&
+      !Array.isArray(rawObj) &&
+      ("favorites" in rawObj || "excluded" in rawObj)
+    ) {
+      return {
+        hasFavorites: "favorites" in rawObj,
+        favorites: "favorites" in rawObj ? parseTickerMap(rawObj.favorites) : {},
+        hasExcluded: "excluded" in rawObj,
+        excluded: "excluded" in rawObj ? parseTickerMap(rawObj.excluded) : {},
+      };
+    }
+    if (Array.isArray(rawObj) || (rawObj && typeof rawObj === "object")) {
+      return {
+        hasFavorites: false,
+        favorites: {},
+        hasExcluded: true,
+        excluded: parseTickerMap(rawObj),
+      };
+    }
+    throw new Error("无法识别的 JSON 格式，请提供数组或键值对象");
+  }
+
+  function buildCombinedPayload() {
+    const favList = Object.entries(STATE.favorites)
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([ticker, note]) => (note ? { ticker, note } : { ticker }));
+
+    const effExc = getEffectiveExcludedMap();
+    const excList = [...effExc.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([ticker, info]) => (info.reason ? { ticker, reason: info.reason } : { ticker }));
+
+    return {
+      description: "US Stock Screener — My Private Favorites & Excluded Lists",
+      updated_at: new Date().toISOString(),
+      favorites: favList,
+      excluded: excList,
+    };
+  }
+
+  // =========================================================================
+  // GitHub Gist Real-Time Cloud Sync
+  // =========================================================================
+
+  function extractGistId(input) {
+    const s = String(input || "").trim();
+    if (!s) return "";
+    // Match raw hex gist ID or GitHub Gist URL
+    const m = s.match(/([a-f0-9]{20,})/i);
+    return m ? m[1] : s;
+  }
+
+  function setSyncStatus(state, message = "") {
+    STATE.syncState = state;
+    const dots = [$("topbar-sync-dot"), $("tab-sync-dot"), $("panel-sync-dot")];
+    for (const d of dots) {
+      if (!d) continue;
+      d.className = "sync-dot" + (state !== "idle" ? ` ${state}` : "");
+    }
+
+    const card = $("cloud-status-card");
+    const title = $("cloud-status-title");
+    const desc = $("cloud-status-desc");
+    const link = $("cloud-gist-link");
+
+    if (STATE.gistId && STATE.gistToken) {
+      card.classList.add("connected");
+      link.hidden = false;
+      link.href = `https://gist.github.com/${encodeURIComponent(STATE.gistId)}`;
+      if (state === "syncing") {
+        title.textContent = "正在实时同步到 GitHub Gist...";
+        desc.textContent = `Gist ID: ${STATE.gistId}`;
+      } else if (state === "synced") {
+        const timeStr = STATE.lastSyncedAt
+          ? STATE.lastSyncedAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          : "";
+        title.textContent = "已连接私密 GitHub Gist（实时自动同步）";
+        desc.textContent = `最近同步：${timeStr || "刚刚"} · 文件：${STATE.gistFilename}`;
+      } else if (state === "error") {
+        title.textContent = "云端同步出错";
+        desc.textContent = message || "请检查 Token 权限或网络连接";
+      } else {
+        title.textContent = "已配置 GitHub Gist";
+        desc.textContent = `Gist ID: ${STATE.gistId}`;
+      }
+    } else {
+      card.classList.remove("connected");
+      link.hidden = true;
+      title.textContent = "未连接云端 Gist";
+      desc.textContent = "连接后，每次点击「喜欢 ♥」或「排除」都会自动实时保存到你的免费私密 GitHub Gist。";
+    }
+  }
+
+  function setCloudFeedback(msg, type = "") {
+    const el = $("cloud-feedback");
+    if (!el) return;
+    el.textContent = msg;
+    el.className = "cloud-feedback" + (type ? ` ${type}` : "");
+  }
+
+  function scheduleCloudSync() {
+    if (!STATE.gistToken || !STATE.gistId) return;
+    setSyncStatus("syncing");
+    clearTimeout(STATE.syncDebounceTimer);
+    STATE.syncDebounceTimer = setTimeout(() => {
+      pushToGist(true);
+    }, 400);
+  }
+
+  async function createSecretGist() {
+    const token = $("input-gist-token").value.trim();
+    if (!token) {
+      setCloudFeedback("请先粘贴你的 GitHub Token（仅需勾选 gist 权限）。", "error");
+      return;
+    }
+    setSyncStatus("syncing");
+    setCloudFeedback("正在创建免费私密 Gist...", "");
+
+    try {
+      const content = JSON.stringify(buildCombinedPayload(), null, 2);
+      const resp = await fetch("https://api.github.com/gists", {
+        method: "POST",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          description: "US Stock Screener — Private Favorites & Excluded Lists",
+          public: false,
+          files: {
+            [DEFAULT_GIST_FILENAME]: { content },
+          },
+        }),
+      });
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        throw new Error(errBody.message || `HTTP ${resp.status}`);
+      }
+      const data = await resp.json();
+      STATE.gistToken = token;
+      STATE.gistId = data.id;
+      STATE.gistFilename = DEFAULT_GIST_FILENAME;
+      STATE.lastSyncedAt = new Date();
+      saveGistConfig();
+      $("input-gist-id").value = data.id;
+      setSyncStatus("synced");
+      setCloudFeedback(`创建成功！私密 Gist ID: ${data.id}（已保存，后续操作将自动实时同步）`, "ok");
+      showToast("已创建私密 Gist 并同步到云端", null);
+    } catch (err) {
+      setSyncStatus("error", err.message);
+      setCloudFeedback(`创建失败：${err.message}（请确认 Token 已勾选 gist 权限）`, "error");
+    }
+  }
+
+  async function pullFromGist(silent = false) {
+    const token = silent ? STATE.gistToken : $("input-gist-token").value.trim() || STATE.gistToken;
+    const rawId = silent ? STATE.gistId : $("input-gist-id").value.trim() || STATE.gistId;
+    const gistId = extractGistId(rawId);
+
+    if (!gistId) {
+      if (!silent) setCloudFeedback("请填入 Gist ID 或完整 Gist 链接（首次使用请点「一键新建私密 Gist」）。", "error");
+      return;
+    }
+
+    setSyncStatus("syncing");
+    if (!silent) setCloudFeedback("正在从云端 Gist 拉取数据...", "");
+
+    try {
+      const headers = { Accept: "application/vnd.github+json" };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const resp = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+        headers,
+        cache: "no-cache",
+      });
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        throw new Error(errBody.message || `HTTP ${resp.status}`);
+      }
+      const data = await resp.json();
+      const files = data.files || {};
+      const fileKeys = Object.keys(files);
+      const targetFileKey =
+        files[STATE.gistFilename]
+          ? STATE.gistFilename
+          : fileKeys.find((k) => k.toLowerCase().endsWith(".json")) || fileKeys[0];
+
+      if (!targetFileKey || !files[targetFileKey]) {
+        throw new Error("该 Gist 中没有找到 JSON 文件");
+      }
+
+      const rawContent = files[targetFileKey].content;
+      const parsedObj = JSON.parse(rawContent);
+      const result = parseListsJson(parsedObj);
+
+      if (result.hasFavorites) {
+        STATE.favorites = { ...result.favorites };
+      }
+      if (result.hasExcluded) {
+        STATE.localExcluded = { ...result.excluded };
+        STATE.unexcludedRepo.clear();
+      }
+
+      STATE.gistToken = token;
+      STATE.gistId = gistId;
+      STATE.gistFilename = targetFileKey;
+      STATE.lastSyncedAt = new Date();
+      saveGistConfig();
+      saveLocalStorage();
+      updateListBadges();
+      applyFiltersAndSort();
+      if (STATE.activeDrawerTicker) openDrawer(STATE.activeDrawerTicker);
+
+      setSyncStatus("synced");
+      if (!silent) {
+        const favN = Object.keys(STATE.favorites).length;
+        const excN = Object.keys(STATE.localExcluded).length;
+        setCloudFeedback(`拉取成功！已同步 ${favN} 只喜欢、${excN} 只排除。`, "ok");
+        showToast(`云端同步成功：${favN} 喜欢 / ${excN} 排除`, null);
+      }
+    } catch (err) {
+      setSyncStatus("error", err.message);
+      if (!silent) setCloudFeedback(`拉取失败：${err.message}`, "error");
+    }
+  }
+
+  async function pushToGist(silent = false) {
+    const token = silent ? STATE.gistToken : $("input-gist-token").value.trim() || STATE.gistToken;
+    const rawId = silent ? STATE.gistId : $("input-gist-id").value.trim() || STATE.gistId;
+    const gistId = extractGistId(rawId);
+
+    if (!token || !gistId) {
+      if (!silent) setCloudFeedback("请先填写 GitHub Token 和 Gist ID，或点击「一键新建私密 Gist」。", "error");
+      return;
+    }
+
+    setSyncStatus("syncing");
+    if (!silent) setCloudFeedback("正在推送到云端 Gist...", "");
+
+    try {
+      const filename = STATE.gistFilename || DEFAULT_GIST_FILENAME;
+      const content = JSON.stringify(buildCombinedPayload(), null, 2);
+      const resp = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+        method: "PATCH",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          files: {
+            [filename]: { content },
+          },
+        }),
+      });
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        throw new Error(errBody.message || `HTTP ${resp.status}`);
+      }
+
+      STATE.gistToken = token;
+      STATE.gistId = gistId;
+      STATE.lastSyncedAt = new Date();
+      saveGistConfig();
+      setSyncStatus("synced");
+      if (!silent) {
+        setCloudFeedback("推送成功！云端 Gist 已更新为最新名单。", "ok");
+        showToast("已同步到云端 GitHub Gist", null);
+      }
+    } catch (err) {
+      setSyncStatus("error", err.message);
+      if (!silent) setCloudFeedback(`推送失败：${err.message}`, "error");
+    }
+  }
+
+  function disconnectGist() {
+    STATE.gistToken = "";
+    STATE.gistId = "";
+    STATE.gistFilename = DEFAULT_GIST_FILENAME;
+    STATE.lastSyncedAt = null;
+    saveGistConfig();
+    $("input-gist-token").value = "";
+    $("input-gist-id").value = "";
+    setSyncStatus("idle");
+    setCloudFeedback("已断开本机云同步连接（云端 Gist 文件本身不会被删除）。", "");
+  }
+
+  // =========================================================================
+  // Favorites & Exclusions Operations
+  // =========================================================================
+
   function getEffectiveExcludedMap() {
-    const merged = new Map(); // ticker -> { reason, source: "repo" | "local" }
+    const merged = new Map();
     if (STATE.useRepoExclusions) {
       for (const [tk, reason] of Object.entries(STATE.repoExcluded)) {
         if (!STATE.unexcludedRepo.has(tk)) {
@@ -206,6 +528,10 @@
       merged.set(tk, { reason: reason || "", source: "local" });
     }
     return merged;
+  }
+
+  function isTickerFavorite(ticker) {
+    return Object.prototype.hasOwnProperty.call(STATE.favorites, normTicker(ticker));
   }
 
   function isTickerExcluded(ticker) {
@@ -221,18 +547,65 @@
     return false;
   }
 
-  function excludeTicker(ticker, reason = "", showUndo = true) {
+  function addFavorite(ticker, note = "", showUndo = true) {
     const tk = normTicker(ticker);
     if (!tk) return;
-    STATE.unexcludedRepo.delete(tk);
-    STATE.localExcluded[tk] = String(reason || "").trim();
-    saveLocalExclusions();
-    updateExclusionBadges();
+    // Mutually exclusive: liking a stock removes it from exclusions
+    delete STATE.localExcluded[tk];
+    if (Object.prototype.hasOwnProperty.call(STATE.repoExcluded, tk)) {
+      STATE.unexcludedRepo.add(tk);
+    }
+    STATE.favorites[tk] = String(note || "").trim();
+    saveLocalStorage();
+    scheduleCloudSync();
+    updateListBadges();
     applyFiltersAndSort();
     if (STATE.activeDrawerTicker === tk) openDrawer(tk);
     if (showUndo) {
-      showToast(`已将 ${tk} 加入本地排除名单`, () => {
+      showToast(`已喜欢 ♥ ${tk}`, () => removeFavorite(tk, false));
+    }
+  }
+
+  function removeFavorite(ticker, showUndo = true) {
+    const tk = normTicker(ticker);
+    if (!tk || !isTickerFavorite(tk)) return;
+    const prevNote = STATE.favorites[tk];
+    delete STATE.favorites[tk];
+    saveLocalStorage();
+    scheduleCloudSync();
+    updateListBadges();
+    applyFiltersAndSort();
+    if (STATE.activeDrawerTicker === tk) openDrawer(tk);
+    if (showUndo) {
+      showToast(`已取消喜欢 ${tk}`, () => addFavorite(tk, prevNote || "", false));
+    }
+  }
+
+  function toggleFavorite(ticker) {
+    if (isTickerFavorite(ticker)) {
+      removeFavorite(ticker, true);
+    } else {
+      addFavorite(ticker, "", true);
+    }
+  }
+
+  function excludeTicker(ticker, reason = "", showUndo = true) {
+    const tk = normTicker(ticker);
+    if (!tk) return;
+    const wasFav = isTickerFavorite(tk);
+    const prevFavNote = STATE.favorites[tk];
+    delete STATE.favorites[tk];
+    STATE.unexcludedRepo.delete(tk);
+    STATE.localExcluded[tk] = String(reason || "").trim();
+    saveLocalStorage();
+    scheduleCloudSync();
+    updateListBadges();
+    applyFiltersAndSort();
+    if (STATE.activeDrawerTicker === tk) openDrawer(tk);
+    if (showUndo) {
+      showToast(`已排除 ${tk}`, () => {
         restoreTicker(tk, false);
+        if (wasFav) addFavorite(tk, prevFavNote || "", false);
       });
     }
   }
@@ -246,8 +619,9 @@
     if (Object.prototype.hasOwnProperty.call(STATE.repoExcluded, tk)) {
       STATE.unexcludedRepo.add(tk);
     }
-    saveLocalExclusions();
-    updateExclusionBadges();
+    saveLocalStorage();
+    scheduleCloudSync();
+    updateListBadges();
     applyFiltersAndSort();
     if (STATE.activeDrawerTicker === tk) openDrawer(tk);
     if (showUndo) {
@@ -256,8 +630,9 @@
           excludeTicker(tk, prevLocalReason || "", false);
         } else {
           STATE.unexcludedRepo.delete(tk);
-          saveLocalExclusions();
-          updateExclusionBadges();
+          saveLocalStorage();
+          scheduleCloudSync();
+          updateListBadges();
           applyFiltersAndSort();
         }
       });
@@ -277,15 +652,64 @@
     }, 5000);
   }
 
-  function updateExclusionBadges() {
-    const eff = getEffectiveExcludedMap();
-    const badge = $("exclude-count-badge");
-    badge.textContent = String(eff.size);
-    badge.classList.toggle("has-items", eff.size > 0);
+  function updateListBadges() {
+    const favCount = Object.keys(STATE.favorites).length;
+    const effExc = getEffectiveExcludedMap();
+    const excCount = effExc.size;
+
+    const favBadge = $("fav-count-badge");
+    favBadge.textContent = String(favCount);
+    favBadge.classList.toggle("has-fav", favCount > 0);
+    $("tab-fav-count").textContent = String(favCount);
+    $("stat-favorites").textContent = String(favCount);
+
+    const excBadge = $("exclude-count-badge");
+    excBadge.textContent = String(excCount);
+    excBadge.classList.toggle("has-items", excCount > 0);
+    $("tab-exc-count").textContent = String(excCount);
     $("repo-exclude-count").textContent = String(Object.keys(STATE.repoExcluded).length);
+
     if (!$("exclude-modal-backdrop").hidden) {
+      renderFavoritesModalList();
       renderExclusionModalList();
     }
+  }
+
+  function renderFavoritesModalList() {
+    const wrap = $("favorites-list-wrap");
+    const q = ($("input-search-favorites").value || "").trim().toLowerCase();
+    const entries = Object.entries(STATE.favorites).sort((a, b) => a[0].localeCompare(b[0]));
+    const stockMap = new Map(STATE.allStocks.map((s) => [s.t, s]));
+
+    const filtered = q
+      ? entries.filter(([tk, note]) => {
+          const st = stockMap.get(tk);
+          return `${tk} ${note} ${st ? st.n : ""}`.toLowerCase().includes(q);
+        })
+      : entries;
+
+    if (!filtered.length) {
+      wrap.innerHTML = `<p class="exclude-empty">${
+        entries.length ? "没有匹配的喜欢代码。" : "还没有喜欢的股票。点击表格或详情抽屉里的 ♡ 即可收藏。"
+      }</p>`;
+      return;
+    }
+
+    wrap.innerHTML = filtered
+      .map(([tk, note]) => {
+        const st = stockMap.get(tk);
+        const metrics = st ? `净利率 ${fmtPct(st.nm)} · 综合股息 ${fmtPct(getActiveTotalYield(st))}` : "";
+        const desc = note ? `${note}${metrics ? ` · ${metrics}` : ""}` : (st ? `${st.n} · ${metrics}` : "—");
+        return `
+          <div class="exclude-row">
+            <div class="exclude-row-left">
+              <button type="button" class="fav-ticker-link" data-open-ticker="${escHtml(tk)}">${escHtml(tk)}</button>
+              <span class="exclude-reason" title="${escHtml(desc)}">${escHtml(desc)}</span>
+            </div>
+            <button type="button" class="btn btn-text btn-sm" data-remove-fav="${escHtml(tk)}">取消喜欢</button>
+          </div>`;
+      })
+      .join("");
   }
 
   function renderExclusionModalList() {
@@ -313,7 +737,7 @@
         const srcBadge =
           info.source === "repo"
             ? `<span class="source-tag repo">仓库只读</span>`
-            : `<span class="source-tag local">本地私有</span>`;
+            : `<span class="source-tag local">本地/云端</span>`;
         return `
           <div class="exclude-row">
             <div class="exclude-row-left">
@@ -327,22 +751,13 @@
       .join("");
   }
 
-  function exportExclusionJson() {
-    const eff = getEffectiveExcludedMap();
-    const list = [...eff.entries()]
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([ticker, info]) => (info.reason ? { ticker, reason: info.reason } : { ticker }));
-
-    const payload = {
-      description: "我的美股排除名单（可本地导入，或由仓库拥有者提交至 docs/data/excluded.json 作为只读默认名单）",
-      updated_at: new Date().toISOString(),
-      excluded: list,
-    };
+  function exportAllListsJson() {
+    const payload = buildCombinedPayload();
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "excluded.json";
+    a.download = DEFAULT_GIST_FILENAME;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -351,22 +766,39 @@
     const statusEl = $("import-status-msg");
     try {
       const raw = JSON.parse(text);
-      const parsed = parseExclusionJson(raw);
-      const count = Object.keys(parsed).length;
-      if (replaceMode) {
-        STATE.localExcluded = { ...parsed };
-      } else {
-        Object.assign(STATE.localExcluded, parsed);
+      const res = parseListsJson(raw);
+
+      if (res.hasFavorites) {
+        if (replaceMode) {
+          STATE.favorites = { ...res.favorites };
+        } else {
+          Object.assign(STATE.favorites, res.favorites);
+        }
       }
-      for (const tk of Object.keys(parsed)) {
-        STATE.unexcludedRepo.delete(tk);
+      if (res.hasExcluded) {
+        if (replaceMode) {
+          STATE.localExcluded = { ...res.excluded };
+        } else {
+          Object.assign(STATE.localExcluded, res.excluded);
+        }
+        for (const tk of Object.keys(res.excluded)) {
+          STATE.unexcludedRepo.delete(tk);
+        }
       }
-      saveLocalExclusions();
-      updateExclusionBadges();
+
+      saveLocalStorage();
+      scheduleCloudSync();
+      updateListBadges();
       applyFiltersAndSort();
+
+      const favN = Object.keys(res.favorites).length;
+      const excN = Object.keys(res.excluded).length;
+      const parts = [];
+      if (res.hasFavorites) parts.push(`${favN} 只喜欢`);
+      if (res.hasExcluded) parts.push(`${excN} 只排除`);
       statusEl.className = "paste-hint ok";
-      statusEl.textContent = `已成功${replaceMode ? "覆盖" : "合并"}导入 ${count} 只排除股票（仅保存在当前浏览器本地）。`;
-      showToast(`已导入 ${count} 只排除股票`, null);
+      statusEl.textContent = `已成功${replaceMode ? "覆盖" : "合并"}导入：${parts.join("，")}。`;
+      showToast(`导入成功：${parts.join("，")}`, null);
     } catch (err) {
       statusEl.className = "paste-hint error";
       statusEl.textContent = `导入失败：${err.message}`;
@@ -374,7 +806,7 @@
   }
 
   // =========================================================================
-  // Core Screener Logic
+  // Core Screener Filtering, Sorting & Rendering
   // =========================================================================
 
   function getActiveBuyback(stock) {
@@ -416,6 +848,10 @@
     let excludedHits = 0;
 
     for (const stock of STATE.allStocks) {
+      if (STATE.favoritesOnly && !isTickerFavorite(stock.t)) {
+        continue;
+      }
+
       const activeTY = getActiveTotalYield(stock);
       const activeBY = getActiveBuyback(stock);
 
@@ -528,12 +964,10 @@
   function renderTable() {
     const tbody = $("table-body");
     if (!STATE.filtered.length) {
-      tbody.innerHTML = `
-        <tr>
-          <td colspan="10" class="table-state">
-            没有符合当前筛选条件的美股，请尝试放宽净利润率或综合股息率阈值。
-          </td>
-        </tr>`;
+      const emptyMsg = STATE.favoritesOnly
+        ? "当前筛选条件下没有已喜欢的股票。你可以点击「不限」放宽阈值，或先给感兴趣的股票点亮 ♥。"
+        : "没有符合当前筛选条件的美股，请尝试放宽净利润率或综合股息率阈值。";
+      tbody.innerHTML = `<tr><td colspan="10" class="table-state">${emptyMsg}</td></tr>`;
       return;
     }
 
@@ -547,6 +981,7 @@
       const byClass =
         by === null || by === undefined ? "val-muted" : by > 0 ? "val-pos" : by < 0 ? "val-neg" : "val-muted";
       const dyClass = s.dy > 0 ? "" : "val-muted";
+      const fav = isTickerFavorite(s.t);
       const excluded = isTickerExcluded(s.t);
 
       return `
@@ -576,12 +1011,21 @@
           <td class="num ${byClass}">${STATE.mode === "dy" ? "—" : fmtPct(by, true)}</td>
           <td class="period-cell">${escHtml(s.per || "—")}</td>
           <td class="action-cell">
-            <button
-              type="button"
-              class="row-exclude-btn ${excluded ? "is-excluded" : ""}"
-              data-action-exclude="${escHtml(s.t)}"
-              title="${excluded ? "点击从排除名单恢复" : "加入本地排除名单"}"
-            >${excluded ? "恢复" : "排除"}</button>
+            <div class="row-actions">
+              <button
+                type="button"
+                class="row-heart-btn ${fav ? "is-fav" : ""}"
+                data-action-fav="${escHtml(s.t)}"
+                aria-label="${fav ? "取消喜欢" : "加入喜欢"}"
+                title="${fav ? "取消喜欢" : "加入喜欢 ♥"}"
+              >${HEART_SVG}</button>
+              <button
+                type="button"
+                class="row-exclude-btn ${excluded ? "is-excluded" : ""}"
+                data-action-exclude="${escHtml(s.t)}"
+                title="${excluded ? "点击从排除名单恢复" : "加入排除名单"}"
+              >${excluded ? "恢复" : "排除"}</button>
+            </div>
           </td>
         </tr>`;
     });
@@ -611,9 +1055,8 @@
     $("d-name").textContent = stock.n;
     $("d-sector").textContent = [stock.s, stock.i].filter(Boolean).join(" · ");
 
+    const fav = isTickerFavorite(stock.t);
     const excluded = isTickerExcluded(stock.t);
-    const effMap = getEffectiveExcludedMap();
-    const exInfo = effMap.get(normTicker(stock.t));
 
     const shDiff =
       stock.sh_curr !== null && stock.sh_prev !== null ? stock.sh_prev - stock.sh_curr : null;
@@ -632,16 +1075,12 @@
     const tvUrl = `https://www.tradingview.com/symbols/${encodeURIComponent(stock.t)}/`;
 
     $("drawer-body").innerHTML = `
-      <div class="drawer-exclude-bar ${excluded ? "is-excluded" : ""}">
-        <span class="drawer-exclude-status">
-          ${
-            excluded
-              ? `已在排除名单中${exInfo && exInfo.reason ? `（${escHtml(exInfo.reason)}）` : ""}`
-              : "觉得这家公司质地一般？可加入你的本地排除名单"
-          }
-        </span>
-        <button type="button" class="btn ${excluded ? "btn-ghost" : "btn-primary"} btn-sm" id="btn-drawer-toggle-exclude">
-          ${excluded ? "恢复显示" : "排除此股"}
+      <div class="drawer-action-bar">
+        <button type="button" class="btn btn-ghost drawer-fav-btn ${fav ? "is-fav" : ""}" id="btn-drawer-toggle-fav">
+          ${fav ? "♥ 已喜欢（点击取消）" : "♡ 喜欢此股"}
+        </button>
+        <button type="button" class="btn btn-ghost drawer-exc-btn ${excluded ? "is-excluded" : ""}" id="btn-drawer-toggle-exclude">
+          ${excluded ? "✕ 已排除（点击恢复）" : "排除此股"}
         </button>
       </div>
 
@@ -757,6 +1196,7 @@
       </div>
     `;
 
+    $("btn-drawer-toggle-fav").addEventListener("click", () => toggleFavorite(stock.t));
     $("btn-drawer-toggle-exclude").addEventListener("click", () => {
       if (isTickerExcluded(stock.t)) {
         restoreTicker(stock.t, true);
@@ -784,6 +1224,7 @@
     const headers = [
       "Ticker",
       "Company",
+      "Favorite",
       "Exchange",
       "Sector",
       "MarketCap_USD",
@@ -801,6 +1242,7 @@
       const row = [
         s.t,
         `"${String(s.n || "").replace(/"/g, '""')}"`,
+        isTickerFavorite(s.t) ? "YES" : "",
         s.x || "",
         `"${String(s.s || "").replace(/"/g, '""')}"`,
         s.mc ?? "",
@@ -831,6 +1273,31 @@
     group.querySelectorAll(".chip").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.val === strVal);
     });
+  }
+
+  function syncFavoritesOnlyUI() {
+    $("chk-favorites-only").checked = STATE.favoritesOnly;
+    const btn = $("btn-fav-filter");
+    btn.classList.toggle("active", STATE.favoritesOnly);
+    btn.setAttribute("aria-pressed", String(STATE.favoritesOnly));
+  }
+
+  function switchModalTab(tabId) {
+    document.querySelectorAll(".tab-btn").forEach((b) => {
+      const active = b.dataset.tab === tabId;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", String(active));
+    });
+    document.querySelectorAll(".tab-panel").forEach((p) => {
+      p.hidden = p.id !== tabId;
+    });
+    if (tabId === "tab-favorites") renderFavoritesModalList();
+    if (tabId === "tab-exclusions") renderExclusionModalList();
+    if (tabId === "tab-cloud") {
+      $("input-gist-token").value = STATE.gistToken;
+      $("input-gist-id").value = STATE.gistId;
+      setSyncStatus(STATE.syncState);
+    }
   }
 
   function bindEvents() {
@@ -892,6 +1359,14 @@
       });
     });
 
+    // Topbar Favorites quick toggle
+    $("btn-fav-filter").addEventListener("click", () => {
+      STATE.favoritesOnly = !STATE.favoritesOnly;
+      syncFavoritesOnlyUI();
+      STATE.page = 1;
+      applyFiltersAndSort();
+    });
+
     // Search, sector, market cap, checkboxes
     let searchTimer = null;
     $("input-search").addEventListener("input", (e) => {
@@ -911,6 +1386,13 @@
 
     $("select-mcap").addEventListener("change", (e) => {
       STATE.minMarketCap = Number(e.target.value) || 0;
+      STATE.page = 1;
+      applyFiltersAndSort();
+    });
+
+    $("chk-favorites-only").addEventListener("change", (e) => {
+      STATE.favoritesOnly = e.target.checked;
+      syncFavoritesOnlyUI();
       STATE.page = 1;
       applyFiltersAndSort();
     });
@@ -939,6 +1421,7 @@
       STATE.search = "";
       STATE.sector = "";
       STATE.minMarketCap = 0;
+      STATE.favoritesOnly = false;
       STATE.applyExclusions = true;
       STATE.noDilutionOnly = false;
       STATE.capOutlier = false;
@@ -951,6 +1434,7 @@
       $("input-search").value = "";
       $("select-sector").value = "";
       $("select-mcap").value = "0";
+      syncFavoritesOnlyUI();
       $("chk-apply-exclusions").checked = true;
       $("chk-no-dilution").checked = false;
       $("chk-cap-outlier").checked = false;
@@ -977,8 +1461,14 @@
       });
     });
 
-    // Table row click (detail drawer OR inline exclude button)
+    // Table row clicks: Heart, Exclude, or Detail Drawer
     $("table-body").addEventListener("click", (e) => {
+      const favBtn = e.target.closest("button[data-action-fav]");
+      if (favBtn) {
+        e.stopPropagation();
+        toggleFavorite(favBtn.dataset.actionFav);
+        return;
+      }
       const exBtn = e.target.closest("button[data-action-exclude]");
       if (exBtn) {
         e.stopPropagation();
@@ -1036,10 +1526,14 @@
       if (e.target === $("modal-backdrop")) $("modal-backdrop").hidden = true;
     });
 
-    // Exclusion Manager modal
+    // My Lists & Cloud Sync Modal
     $("btn-exclusions").addEventListener("click", () => {
       $("chk-use-repo-exclusions").checked = STATE.useRepoExclusions;
+      renderFavoritesModalList();
       renderExclusionModalList();
+      $("input-gist-token").value = STATE.gistToken;
+      $("input-gist-id").value = STATE.gistId;
+      setSyncStatus(STATE.syncState);
       $("exclude-modal-backdrop").hidden = false;
     });
     $("btn-close-exclude-modal").addEventListener("click", () => {
@@ -1049,6 +1543,53 @@
       if (e.target === $("exclude-modal-backdrop")) $("exclude-modal-backdrop").hidden = true;
     });
 
+    // Modal tabs
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => switchModalTab(btn.dataset.tab));
+    });
+
+    // Favorites tab actions
+    $("btn-add-fav").addEventListener("click", () => {
+      const tkInput = $("input-fav-ticker");
+      const noteInput = $("input-fav-note");
+      const tk = normTicker(tkInput.value);
+      if (!tk) return;
+      addFavorite(tk, noteInput.value, false);
+      tkInput.value = "";
+      noteInput.value = "";
+      tkInput.focus();
+    });
+    $("input-fav-ticker").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") $("btn-add-fav").click();
+    });
+    $("input-fav-note").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") $("btn-add-fav").click();
+    });
+    $("input-search-favorites").addEventListener("input", renderFavoritesModalList);
+    $("btn-export-all-json-1").addEventListener("click", exportAllListsJson);
+    $("btn-clear-favorites").addEventListener("click", () => {
+      if (!Object.keys(STATE.favorites).length) return;
+      STATE.favorites = {};
+      saveLocalStorage();
+      scheduleCloudSync();
+      updateListBadges();
+      applyFiltersAndSort();
+      showToast("已清空喜欢列表", null);
+    });
+    $("favorites-list-wrap").addEventListener("click", (e) => {
+      const rem = e.target.closest("button[data-remove-fav]");
+      if (rem) {
+        removeFavorite(rem.dataset.removeFav, false);
+        return;
+      }
+      const openBtn = e.target.closest("button[data-open-ticker]");
+      if (openBtn) {
+        $("exclude-modal-backdrop").hidden = true;
+        openDrawer(openBtn.dataset.openTicker);
+      }
+    });
+
+    // Exclusions tab actions
     $("btn-add-exclude").addEventListener("click", () => {
       const tkInput = $("input-exclude-ticker");
       const reasonInput = $("input-exclude-reason");
@@ -1059,11 +1600,9 @@
       reasonInput.value = "";
       tkInput.focus();
     });
-
     $("input-exclude-ticker").addEventListener("keydown", (e) => {
       if (e.key === "Enter") $("btn-add-exclude").click();
     });
-
     $("input-exclude-reason").addEventListener("keydown", (e) => {
       if (e.key === "Enter") $("btn-add-exclude").click();
     });
@@ -1090,27 +1629,26 @@
     $("btn-import-merge").addEventListener("click", () => {
       applyImportedJson($("textarea-paste-json").value, false);
     });
-
     $("btn-import-replace").addEventListener("click", () => {
       applyImportedJson($("textarea-paste-json").value, true);
     });
-
-    $("btn-export-exclude-json").addEventListener("click", exportExclusionJson);
+    $("btn-export-exclude-json").addEventListener("click", exportAllListsJson);
 
     $("btn-clear-local-exclusions").addEventListener("click", () => {
       if (!Object.keys(STATE.localExcluded).length && !STATE.unexcludedRepo.size) return;
       STATE.localExcluded = {};
       STATE.unexcludedRepo.clear();
-      saveLocalExclusions();
-      updateExclusionBadges();
+      saveLocalStorage();
+      scheduleCloudSync();
+      updateListBadges();
       applyFiltersAndSort();
-      showToast("已清空本地排除修改", null);
+      showToast("已清空本地排除名单", null);
     });
 
     $("chk-use-repo-exclusions").addEventListener("change", (e) => {
       STATE.useRepoExclusions = e.target.checked;
-      saveLocalExclusions();
-      updateExclusionBadges();
+      saveLocalStorage();
+      updateListBadges();
       applyFiltersAndSort();
     });
 
@@ -1121,6 +1659,12 @@
       if (!btn) return;
       restoreTicker(btn.dataset.restore, false);
     });
+
+    // Cloud Sync (GitHub Gist) actions
+    $("btn-gist-create").addEventListener("click", createSecretGist);
+    $("btn-gist-connect-pull").addEventListener("click", () => pullFromGist(false));
+    $("btn-gist-push").addEventListener("click", () => pushToGist(false));
+    $("btn-gist-disconnect").addEventListener("click", disconnectGist);
 
     // Undo Toast button
     $("btn-toast-undo").addEventListener("click", () => {
@@ -1149,17 +1693,25 @@
       const resp = await fetch("./data/excluded.json", { cache: "no-cache" });
       if (!resp.ok) return;
       const raw = await resp.json();
-      STATE.repoExcluded = parseExclusionJson(raw);
+      const parsed = parseListsJson(raw);
+      STATE.repoExcluded = parsed.excluded || {};
     } catch {
       STATE.repoExcluded = {};
     }
   }
 
   async function init() {
-    loadLocalExclusions();
+    loadLocalStorage();
     bindEvents();
     await loadRepoExclusions();
-    updateExclusionBadges();
+    updateListBadges();
+
+    // Auto-pull latest lists from private GitHub Gist if configured
+    if (STATE.gistId && STATE.gistToken) {
+      pullFromGist(true);
+    } else {
+      setSyncStatus("idle");
+    }
 
     try {
       const resp = await fetch("./data/stocks.json", { cache: "no-cache" });

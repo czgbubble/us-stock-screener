@@ -26,10 +26,17 @@
           <span class="freshness-dot"></span>
           <span id="freshness-text">正在加载全美股数据...</span>
         </div>
-        <button type="button" class="btn btn-ghost" id="btn-exclusions">
-          排除名单 <span class="count-pill mono" id="exclude-count-badge">0</span>
+        <button type="button" class="btn btn-ghost btn-fav-filter" id="btn-fav-filter" aria-pressed="false" title="点击切换仅看喜欢的股票">
+          <span class="heart-glyph" aria-hidden="true">♥</span>
+          <span>喜欢</span>
+          <span class="count-pill mono" id="fav-count-badge">0</span>
         </button>
-        <button type="button" class="btn btn-ghost" id="btn-methodology">计算口径说明</button>
+        <button type="button" class="btn btn-ghost" id="btn-exclusions">
+          <span class="sync-dot" id="topbar-sync-dot" title="云同步状态"></span>
+          <span>清单与云同步</span>
+          <span class="count-pill mono" id="exclude-count-badge">0</span>
+        </button>
+        <button type="button" class="btn btn-ghost" id="btn-methodology">计算口径</button>
         <button type="button" class="btn btn-primary" id="btn-export-csv">导出 CSV</button>
       </div>
     </div>
@@ -129,6 +136,11 @@
         </div>
 
         <label class="toggle-check">
+          <input type="checkbox" id="chk-favorites-only" />
+          <span>仅看喜欢 ♥</span>
+        </label>
+
+        <label class="toggle-check">
           <input type="checkbox" id="chk-apply-exclusions" checked />
           <span>隐藏排除名单</span>
         </label>
@@ -152,6 +164,11 @@
       <div class="summary-item">
         <span class="summary-label">符合条件</span>
         <span class="summary-value mono" id="stat-matched">—</span>
+      </div>
+      <div class="summary-sep"></div>
+      <div class="summary-item">
+        <span class="summary-label">♥ 喜欢</span>
+        <span class="summary-value mono fav-num" id="stat-favorites">0</span>
       </div>
       <div class="summary-sep"></div>
       <div class="summary-item">
@@ -216,7 +233,7 @@
                 <span id="th-buyback-label">净回购注销率</span><span class="sort-icon"></span>
               </th>
               <th class="col-period">财报基准</th>
-              <th class="col-action">操作</th>
+              <th class="col-action">喜欢 / 排除</th>
             </tr>
           </thead>
           <tbody id="table-body">
@@ -316,59 +333,143 @@
     </div>
   </div>
 
-  <!-- Exclusion Manager Modal -->
+  <!-- My Lists & Cloud Sync Modal -->
   <div class="modal-backdrop" id="exclude-modal-backdrop" hidden>
     <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="exclude-modal-title">
       <div class="modal-header">
         <div>
-          <h2 id="exclude-modal-title">排除名单管理（个人私有隔离）</h2>
+          <h2 id="exclude-modal-title">我的清单与云端同步</h2>
           <p class="modal-sub">
-            你在页面上的排除操作仅保存在<strong>当前浏览器本地</strong>，公开访客无法修改你的名单；如需跨设备同步且保持只读，可导出 JSON 提交到自己仓库的 <code>docs/data/excluded.json</code>。
+            管理你的 <strong>♥ 喜欢列表</strong> 与 <strong>✕ 排除名单</strong>；默认保存在当前浏览器本地，绑定免费 <strong>GitHub 私密 Gist</strong> 即可实时同步到云端，别人无法修改。
           </p>
         </div>
         <button type="button" class="icon-btn" id="btn-close-exclude-modal" aria-label="关闭弹窗">✕</button>
       </div>
 
+      <div class="modal-tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="tab-favorites" role="tab" aria-selected="true">
+          ♥ 喜欢列表 <span class="count-pill mono" id="tab-fav-count">0</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="tab-exclusions" role="tab" aria-selected="false">
+          ✕ 排除名单 <span class="count-pill mono" id="tab-exc-count">0</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="tab-cloud" role="tab" aria-selected="false">
+          <span class="sync-dot" id="tab-sync-dot"></span> GitHub Gist 云同步
+        </button>
+      </div>
+
       <div class="modal-body">
-        <div class="exclude-toolbar">
-          <div class="exclude-add-form">
-            <input id="input-exclude-ticker" type="text" placeholder="股票代码 (如 VZ)" maxlength="10" class="mono" />
-            <input id="input-exclude-reason" type="text" placeholder="排除理由（可选，如：增长乏力）" />
-            <button type="button" class="btn btn-primary btn-sm" id="btn-add-exclude">加入排除</button>
-          </div>
-
-          <div class="exclude-io-actions">
-            <label class="btn btn-ghost btn-sm file-btn">
-              导入 JSON 文件
-              <input type="file" id="input-import-json-file" accept=".json,application/json" hidden />
-            </label>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-paste-json">粘贴 JSON</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-export-exclude-json">导出 JSON</button>
-            <button type="button" class="btn btn-text btn-sm" id="btn-clear-local-exclusions">清空本地新增</button>
-          </div>
-        </div>
-
-        <div class="paste-json-box" id="paste-json-box" hidden>
-          <textarea id="textarea-paste-json" rows="4" class="mono" placeholder='支持多种格式：&#10;["VZ", "T", "INTC"]&#10;或 {"VZ": "增长乏力", "INTC": "竞争格局差"}&#10;或 {"excluded": [{"ticker": "VZ", "reason": "一般"}]}'></textarea>
-          <div class="paste-json-footer">
-            <span class="paste-hint" id="import-status-msg">支持数组、键值对象或带 reason 字段的对象数组</span>
-            <div class="paste-btns">
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-import-replace">覆盖本地名单</button>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-import-merge">合并导入</button>
+        <!-- Tab 1: Favorites -->
+        <div class="tab-panel" id="tab-favorites">
+          <div class="exclude-toolbar">
+            <div class="exclude-add-form">
+              <input id="input-fav-ticker" type="text" placeholder="股票代码 (如 V)" maxlength="10" class="mono" />
+              <input id="input-fav-note" type="text" placeholder="备注（可选，如：高利润率+稳定回购）" />
+              <button type="button" class="btn btn-primary btn-sm" id="btn-add-fav">加入喜欢</button>
+            </div>
+            <div class="exclude-io-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-export-all-json-1">导出完整 JSON</button>
+              <button type="button" class="btn btn-text btn-sm" id="btn-clear-favorites">清空喜欢</button>
+              <input id="input-search-favorites" type="search" placeholder="筛选喜欢代码..." class="exclude-search" style="margin-left:auto" />
             </div>
           </div>
+
+          <div class="exclude-list-wrap" id="favorites-list-wrap">
+            <p class="exclude-empty">还没有喜欢的股票。点击表格或详情抽屉里的 ♡ 即可收藏。</p>
+          </div>
         </div>
 
-        <div class="exclude-list-controls">
-          <label class="toggle-check">
-            <input type="checkbox" id="chk-use-repo-exclusions" checked />
-            <span>合并加载仓库只读默认名单 (<span id="repo-exclude-count" class="mono">0</span>)</span>
-          </label>
-          <input id="input-search-excluded" type="search" placeholder="筛选已排除代码..." class="exclude-search" />
+        <!-- Tab 2: Exclusions -->
+        <div class="tab-panel" id="tab-exclusions" hidden>
+          <div class="exclude-toolbar">
+            <div class="exclude-add-form">
+              <input id="input-exclude-ticker" type="text" placeholder="股票代码 (如 VZ)" maxlength="10" class="mono" />
+              <input id="input-exclude-reason" type="text" placeholder="排除理由（可选，如：增长乏力）" />
+              <button type="button" class="btn btn-primary btn-sm" id="btn-add-exclude">加入排除</button>
+            </div>
+
+            <div class="exclude-io-actions">
+              <label class="btn btn-ghost btn-sm file-btn">
+                导入 JSON 文件
+                <input type="file" id="input-import-json-file" accept=".json,application/json" hidden />
+              </label>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-paste-json">粘贴 JSON</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-export-exclude-json">导出完整 JSON</button>
+              <button type="button" class="btn btn-text btn-sm" id="btn-clear-local-exclusions">清空本地排除</button>
+            </div>
+          </div>
+
+          <div class="paste-json-box" id="paste-json-box" hidden>
+            <textarea id="textarea-paste-json" rows="4" class="mono" placeholder='支持多种格式：&#10;["VZ", "T", "INTC"]&#10;或 {"VZ": "增长乏力", "INTC": "竞争格局差"}&#10;或 {"favorites": ["V"], "excluded": [{"ticker": "VZ", "reason": "一般"}]}'></textarea>
+            <div class="paste-json-footer">
+              <span class="paste-hint" id="import-status-msg">支持数组、键值对象或包含 favorites + excluded 的完整 JSON</span>
+              <div class="paste-btns">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-import-replace">覆盖本地</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-import-merge">合并导入</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="exclude-list-controls">
+            <label class="toggle-check">
+              <input type="checkbox" id="chk-use-repo-exclusions" checked />
+              <span>合并加载仓库只读默认名单 (<span id="repo-exclude-count" class="mono">0</span>)</span>
+            </label>
+            <input id="input-search-excluded" type="search" placeholder="筛选已排除代码..." class="exclude-search" />
+          </div>
+
+          <div class="exclude-list-wrap" id="exclude-list-wrap">
+            <p class="exclude-empty">当前没有排除任何股票。</p>
+          </div>
         </div>
 
-        <div class="exclude-list-wrap" id="exclude-list-wrap">
-          <p class="exclude-empty">当前没有排除任何股票。</p>
+        <!-- Tab 3: GitHub Gist Cloud Sync -->
+        <div class="tab-panel" id="tab-cloud" hidden>
+          <div class="cloud-status-card" id="cloud-status-card">
+            <div class="cloud-status-left">
+              <span class="sync-dot" id="panel-sync-dot"></span>
+              <div>
+                <div class="cloud-status-title" id="cloud-status-title">未连接云端 Gist</div>
+                <div class="cloud-status-desc" id="cloud-status-desc">连接后，每次点击「喜欢 ♥」或「排除」都会自动实时保存到你的免费私密 GitHub Gist。</div>
+              </div>
+            </div>
+            <a id="cloud-gist-link" class="ext-link" href="#" target="_blank" rel="noopener noreferrer" hidden>查看 Gist ↗</a>
+          </div>
+
+          <div class="cloud-guide">
+            <strong>2 步完成免费永久云同步（约 15 秒）：</strong>
+            <ol>
+              <li>
+                点击前往
+                <a href="https://github.com/settings/tokens/new?scopes=gist&description=US-Stock-Screener-Sync" target="_blank" rel="noopener noreferrer">
+                  GitHub 生成仅含 gist 权限的 Token ↗
+                </a>
+                （已自动预选仅 <code>gist</code> 权限，不触碰代码仓库，滚到底部点 <strong>Generate token</strong> 复制 <code>ghp_...</code>）。
+              </li>
+              <li>把 Token 粘贴到下方：首次使用直接点 <strong>「一键新建私密 Gist」</strong>；换新设备时填入已有 <strong>Gist ID / 链接</strong> 点 <strong>「连接并拉取」</strong> 即可。</li>
+            </ol>
+          </div>
+
+          <div class="cloud-form">
+            <div class="cloud-field">
+              <label for="input-gist-token">GitHub Personal Access Token（仅存本机浏览器，不上传任何第三方）</label>
+              <input id="input-gist-token" type="password" placeholder="ghp_xxxxxxxxxxxxxxxxxxxx" autocomplete="off" class="mono" />
+            </div>
+
+            <div class="cloud-field">
+              <label for="input-gist-id">Gist ID 或完整链接（首次使用可留空，点下方按钮自动新建私密 Gist）</label>
+              <input id="input-gist-id" type="text" placeholder="留空自动新建，或粘贴 https://gist.github.com/..." autocomplete="off" class="mono" />
+            </div>
+
+            <div class="cloud-actions">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-gist-create">一键新建私密 Gist 并同步</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-gist-connect-pull">连接并从云端拉取</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-gist-push">立即推送到云端</button>
+              <button type="button" class="btn btn-text btn-sm" id="btn-gist-disconnect">断开本机连接</button>
+            </div>
+
+            <p class="cloud-feedback" id="cloud-feedback"></p>
+          </div>
         </div>
       </div>
     </div>

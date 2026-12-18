@@ -1454,3 +1454,324 @@ th.sortable:not(.active-sort) .sort-icon::after {
 .toast-undo:hover {
   background: rgba(255, 255, 255, 0.26);
 }
+
+/* ==========================================================================
+   Favorites (Heart), Modal Tabs & GitHub Gist Cloud Sync Styles
+   ========================================================================== */
+
+:root {
+  --fav-color: #e11d48;
+  --fav-bg: #fff1f2;
+  --fav-border: #fda4af;
+}
+
+.heart-glyph {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 1;
+  transition: color 0.15s ease, transform 0.15s ease;
+}
+
+.btn-fav-filter.active {
+  background: var(--fav-bg);
+  border-color: var(--fav-border);
+  color: var(--fav-color);
+}
+
+.btn-fav-filter.active .heart-glyph,
+.btn-fav-filter:hover .heart-glyph {
+  color: var(--fav-color);
+}
+
+.count-pill.has-fav {
+  background: var(--fav-bg);
+  color: var(--fav-color);
+}
+
+.fav-num {
+  color: var(--fav-color);
+}
+
+/* Action cell with Heart + Exclude side by side */
+.screener-table thead th.col-action,
+.screener-table tbody td.action-cell {
+  width: 108px;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.row-heart-btn {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-surface);
+  color: var(--ink-muted);
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  transition: all 0.15s ease;
+}
+
+.row-heart-btn svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.row-heart-btn:hover {
+  border-color: var(--fav-border);
+  background: var(--fav-bg);
+  color: var(--fav-color);
+}
+
+.row-heart-btn.is-fav {
+  border-color: var(--fav-border);
+  background: var(--fav-bg);
+  color: var(--fav-color);
+}
+
+.row-heart-btn.is-fav svg {
+  fill: var(--fav-color);
+  transform: scale(1.1);
+}
+
+/* Sync status dot */
+.sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.sync-dot.synced {
+  background: var(--positive-bar);
+}
+
+.sync-dot.syncing {
+  background: #f59e0b;
+}
+
+.sync-dot.error {
+  background: var(--negative-bar);
+}
+
+/* Modal Tabs */
+.modal-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--border-light);
+  background: var(--bg-subtle);
+}
+
+.tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 11px 14px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.tab-btn:hover {
+  color: var(--ink-primary);
+}
+
+.tab-btn.active {
+  color: var(--ink-primary);
+  font-weight: 600;
+  border-bottom-color: var(--ink-primary);
+}
+
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tab-panel[hidden] {
+  display: none;
+}
+
+/* Cloud Sync Panel */
+.cloud-status-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  flex-wrap: wrap;
+}
+
+.cloud-status-card.connected {
+  background: var(--positive-bg);
+  border-color: #a7f3d0;
+}
+
+.cloud-status-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cloud-status-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.cloud-status-desc {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  margin-top: 2px;
+}
+
+.cloud-guide {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid #bfdbfe;
+  font-size: 12.5px;
+  color: var(--ink-primary);
+  line-height: 1.6;
+}
+
+.cloud-guide ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.cloud-guide li {
+  margin: 4px 0;
+}
+
+.cloud-guide a {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.cloud-guide code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.75);
+}
+
+.cloud-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cloud-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cloud-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.cloud-field input {
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--ink-primary);
+  background: var(--bg-surface);
+  outline: none;
+}
+
+.cloud-field input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(15, 76, 129, 0.12);
+}
+
+.cloud-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cloud-feedback {
+  margin: 0;
+  font-size: 12.5px;
+  min-height: 18px;
+}
+
+.cloud-feedback.ok {
+  color: var(--positive);
+}
+
+.cloud-feedback.error {
+  color: var(--negative);
+}
+
+/* Drawer Dual Action Bar */
+.drawer-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.drawer-fav-btn {
+  flex: 1;
+}
+
+.drawer-fav-btn.is-fav {
+  background: var(--fav-bg);
+  border-color: var(--fav-border);
+  color: var(--fav-color);
+}
+
+.drawer-exc-btn {
+  flex: 1;
+}
+
+.drawer-exc-btn.is-excluded {
+  background: var(--negative-bg);
+  border-color: #fca5a5;
+  color: var(--negative);
+}
+
+.fav-ticker-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--accent);
+  cursor: pointer;
+  min-width: 56px;
+  text-align: left;
+}
+
+.fav-ticker-link:hover {
+  text-decoration: underline;
+}

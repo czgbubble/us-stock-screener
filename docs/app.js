@@ -265,29 +265,45 @@
     }
   }
 
+  function normalizeImportedTicker(raw) {
+    const tk = normTicker(raw);
+    if (!tk || tk.includes(".")) return tk;
+    if (STATE.market === "jp" && /^[0-9][0-9A-Z]{3}$/.test(tk)) {
+      return `${tk}.T`;
+    }
+    if (STATE.market === "hk" && /^\d{1,5}$/.test(tk)) {
+      return `${tk.padStart(4, "0")}.HK`;
+    }
+    if (STATE.market === "cn" && /^\d{6}$/.test(tk)) {
+      if (tk.startsWith("6")) return `${tk}.SS`;
+      if (tk.startsWith("0") || tk.startsWith("3")) return `${tk}.SZ`;
+    }
+    return tk;
+  }
+
   function parseTickerMap(source) {
     const out = {};
     if (Array.isArray(source)) {
       for (const item of source) {
         if (typeof item === "string") {
-          const tk = normTicker(item);
+          const tk = normalizeImportedTicker(item);
           if (tk) out[tk] = "";
         } else if (item && typeof item === "object") {
-          const tk = normTicker(item.ticker || item.symbol || item.code || item.t);
+          const tk = normalizeImportedTicker(item.ticker || item.symbol || item.code || item.t);
           if (tk) {
-            out[tk] = String(item.reason || item.note || item.comment || "").trim();
+            out[tk] = String(item.reason || item.analysis || item.note || item.comment || "").trim();
           }
         }
       }
     } else if (source && typeof source === "object") {
       for (const [k, v] of Object.entries(source)) {
         if (k === "description" || k === "updated_at" || k === "meta") continue;
-        const tk = normTicker(k);
+        const tk = normalizeImportedTicker(k);
         if (!tk) continue;
         if (typeof v === "string") {
           out[tk] = v.trim();
         } else if (v && typeof v === "object") {
-          out[tk] = String(v.reason || v.note || "").trim();
+          out[tk] = String(v.reason || v.analysis || v.note || v.comment || "").trim();
         } else if (v) {
           out[tk] = "";
         }

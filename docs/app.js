@@ -656,9 +656,6 @@
     const effExc = getEffectiveExcludedMap();
     const excCount = effExc.size;
 
-    const favBadge = $("fav-count-badge");
-    favBadge.textContent = String(favCount);
-    favBadge.classList.toggle("has-fav", favCount > 0);
     $("tab-fav-count").textContent = String(favCount);
     $("stat-favorites").textContent = String(favCount);
 
@@ -1261,9 +1258,6 @@
 
   function syncFavoritesOnlyUI() {
     $("chk-favorites-only").checked = STATE.favoritesOnly;
-    const btn = $("btn-fav-filter");
-    btn.classList.toggle("active", STATE.favoritesOnly);
-    btn.setAttribute("aria-pressed", String(STATE.favoritesOnly));
   }
 
   function switchModalTab(tabId) {
@@ -1338,14 +1332,6 @@
         STATE.page = 1;
         applyFiltersAndSort();
       });
-    });
-
-    // Topbar Favorites quick toggle
-    $("btn-fav-filter").addEventListener("click", () => {
-      STATE.favoritesOnly = !STATE.favoritesOnly;
-      syncFavoritesOnlyUI();
-      STATE.page = 1;
-      applyFiltersAndSort();
     });
 
     // Search, sector, market cap, checkboxes

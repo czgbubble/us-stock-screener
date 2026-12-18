@@ -32,6 +32,8 @@ jobs:
         run: pip install -r scripts/requirements.txt
 
       - name: Fetch full US stock fundamentals & market data
+        env:
+          PYTHONUNBUFFERED: "1"
         run: python scripts/fetch_us_stocks.py --output docs/data/stocks.json
 
       - name: Commit updated dataset

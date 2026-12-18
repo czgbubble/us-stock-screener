@@ -40,15 +40,16 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 SEC_HEADERS = {
-    "User-Agent": "USStockScreener/1.0 (https://github.com/czgbubble/us-stock-screener; contact@github.com)",
+    "User-Agent": "USStockScreenerResearch czgbubble@users.noreply.github.com",
+    "Accept": "application/json, */*",
     "Accept-Encoding": "gzip, deflate",
 }
 
-NASDAQ_HEADERS = {
+TV_HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-    "Accept": "application/json, text/plain, */*",
-    "Origin": "https://www.nasdaq.com",
-    "Referer": "https://www.nasdaq.com/",
+    "Content-Type": "application/json",
+    "Origin": "https://www.tradingview.com",
+    "Referer": "https://www.tradingview.com/",
 }
 
 # XBRL tags in priority order
@@ -122,19 +123,36 @@ EXCLUDE_NAME_PATTERNS = re.compile(
 
 SECTOR_NORMALIZE = {
     "Technology": "Technology",
+    "Electronic Technology": "Technology",
+    "Technology Services": "Technology",
     "Finance": "Financials",
     "Financials": "Financials",
     "Health Care": "Healthcare",
     "Healthcare": "Healthcare",
+    "Health Technology": "Healthcare",
+    "Health Services": "Healthcare",
     "Consumer Discretionary": "Consumer Discretionary",
+    "Consumer Durables": "Consumer Discretionary",
+    "Consumer Services": "Consumer Discretionary",
+    "Retail Trade": "Consumer Discretionary",
     "Consumer Staples": "Consumer Staples",
+    "Consumer Non-Durables": "Consumer Staples",
     "Energy": "Energy",
+    "Energy Minerals": "Energy",
     "Industrials": "Industrials",
+    "Producer Manufacturing": "Industrials",
+    "Industrial Services": "Industrials",
+    "Commercial Services": "Industrials",
+    "Transportation": "Industrials",
+    "Distribution Services": "Industrials",
     "Utilities": "Utilities",
     "Real Estate": "Real Estate",
     "Basic Materials": "Materials",
     "Materials": "Materials",
+    "Non-Energy Minerals": "Materials",
+    "Process Industries": "Materials",
     "Telecommunications": "Communication Services",
+    "Communications": "Communication Services",
     "Communication Services": "Communication Services",
     "Miscellaneous": "Other",
     "": "Other",
@@ -182,43 +200,59 @@ def is_common_stock_symbol(ticker: str, name: str) -> bool:
     return True
 
 
-def fetch_nasdaq_screener() -> Dict[str, Dict[str, Any]]:
-    """Fetch full US exchange stock list with price, market cap, sector & industry."""
+def fetch_tradingview_universe() -> Dict[str, Dict[str, Any]]:
+    """Fetch full US exchange common stocks with price, market cap, sector & industry in one request."""
     stocks: Dict[str, Dict[str, Any]] = {}
-    exchanges = [("nasdaq", "NASDAQ"), ("nyse", "NYSE"), ("amex", "AMEX")]
-    for ex_param, ex_label in exchanges:
-        url = (
-            f"https://api.nasdaq.com/api/screener/stocks"
-            f"?tableonly=true&limit=10000&exchange={ex_param}&download=true"
-        )
-        try:
-            resp = requests.get(url, headers=NASDAQ_HEADERS, timeout=30)
-            resp.raise_for_status()
-            payload = resp.json()
-            rows = (payload.get("data") or {}).get("rows") or []
-            print(f"[NASDAQ API] {ex_label}: {len(rows)} raw rows")
-            for r in rows:
-                raw_sym = (r.get("symbol") or "").strip()
-                name = (r.get("name") or "").strip()
-                if not is_common_stock_symbol(raw_sym, name):
-                    continue
-                ticker = normalize_ticker(raw_sym)
-                price = parse_float(r.get("lastsale"))
-                mcap = parse_float(r.get("marketCap"))
-                raw_sector = (r.get("sector") or "").strip()
-                sector = SECTOR_NORMALIZE.get(raw_sector, raw_sector or "Other")
-                industry = (r.get("industry") or "").strip()
-                stocks[ticker] = {
-                    "ticker": ticker,
-                    "name": name,
-                    "exchange": ex_label,
-                    "price": price,
-                    "market_cap": mcap,
-                    "sector": sector,
-                    "industry": industry,
-                }
-        except Exception as exc:
-            print(f"[WARN] NASDAQ API failed for {ex_label}: {exc}")
+    url = "https://scanner.tradingview.com/america/scan"
+    payload = {
+        "filter": [
+            {"left": "exchange", "operation": "in_range", "right": ["NYSE", "NASDAQ", "AMEX"]},
+            {"left": "type", "operation": "in_range", "right": ["stock", "dr"]},
+            {"left": "market_cap_basic", "operation": "greater", "right": 10000000},
+        ],
+        "options": {"lang": "en"},
+        "symbols": {"query": {"types": []}, "tickers": []},
+        "columns": [
+            "name",
+            "description",
+            "exchange",
+            "close",
+            "market_cap_basic",
+            "sector",
+            "industry",
+        ],
+        "sort": {"sortBy": "market_cap_basic", "sortOrder": "desc"},
+        "range": [0, 8000],
+    }
+    try:
+        resp = requests.post(url, headers=TV_HEADERS, json=payload, timeout=30)
+        resp.raise_for_status()
+        data = resp.json()
+        rows = data.get("data") or []
+        print(f"[TradingView] Received {len(rows)} US stocks")
+        for item in rows:
+            d = item.get("d") or []
+            if len(d) < 7:
+                continue
+            raw_sym, name, exchange, price, mcap, raw_sector, industry = d[:7]
+            raw_sym = str(raw_sym or "").strip()
+            name = str(name or "").strip()
+            if not is_common_stock_symbol(raw_sym, name):
+                continue
+            ticker = normalize_ticker(raw_sym)
+            sec_str = str(raw_sector or "").strip()
+            sector = SECTOR_NORMALIZE.get(sec_str, sec_str or "Other")
+            stocks[ticker] = {
+                "ticker": ticker,
+                "name": name,
+                "exchange": str(exchange or "US").strip().upper(),
+                "price": parse_float(price),
+                "market_cap": parse_float(mcap),
+                "sector": sector,
+                "industry": str(industry or "").strip(),
+            }
+    except Exception as exc:
+        print(f"[WARN] TradingView Scanner failed: {exc}")
     return stocks
 
 
@@ -698,9 +732,9 @@ def main() -> int:
     min_end_date = dt.date.today() - dt.timedelta(days=560)
 
     # 1. Universe discovery
-    universe = fetch_nasdaq_screener()
+    universe = fetch_tradingview_universe()
     if len(universe) < 500:
-        print("[INFO] NASDAQ Screener returned too few stocks; using NASDAQ Trader fallback...")
+        print("[INFO] TradingView Scanner returned too few stocks; using NASDAQ Trader fallback...")
         fallback = fetch_nasdaq_trader_fallback()
         for t, info in fallback.items():
             universe.setdefault(t, info)
@@ -767,7 +801,7 @@ def main() -> int:
             "matched_default": matched_default,
             "sources": [
                 "SEC EDGAR XBRL (companyfacts.zip)",
-                "NASDAQ Screener API",
+                "TradingView US Scanner",
                 "Yahoo Finance",
             ],
             "default_filters": {

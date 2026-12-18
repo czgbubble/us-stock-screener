@@ -27,7 +27,6 @@
     applyExclusions: true,
     useRepoExclusions: true,
     noDilutionOnly: false,
-    capOutlier: false,
     sortKey: "mc",
     sortDir: "desc",
     page: 1,
@@ -871,9 +870,6 @@
       if (STATE.noDilutionOnly && STATE.mode !== "dy") {
         if (activeBY === null || activeBY === undefined || activeBY < 0) continue;
       }
-      if (STATE.capOutlier && activeTY !== null && activeTY > 25) {
-        continue;
-      }
       if (q) {
         const hay = `${stock.t} ${stock.n} ${stock.i || ""}`.toLowerCase();
         if (!hay.includes(q)) continue;
@@ -1429,12 +1425,6 @@
       applyFiltersAndSort();
     });
 
-    $("chk-cap-outlier").addEventListener("change", (e) => {
-      STATE.capOutlier = e.target.checked;
-      STATE.page = 1;
-      applyFiltersAndSort();
-    });
-
     $("btn-reset").addEventListener("click", () => {
       STATE.minNetMargin = 10;
       STATE.minTotalYield = 3;
@@ -1444,7 +1434,6 @@
       STATE.favoritesOnly = false;
       STATE.applyExclusions = true;
       STATE.noDilutionOnly = false;
-      STATE.capOutlier = false;
       STATE.page = 1;
 
       $("input-net-margin").value = "10";
@@ -1457,7 +1446,6 @@
       syncFavoritesOnlyUI();
       $("chk-apply-exclusions").checked = true;
       $("chk-no-dilution").checked = false;
-      $("chk-cap-outlier").checked = false;
 
       document.querySelector('.seg-btn[data-mode="sry"]').click();
     });

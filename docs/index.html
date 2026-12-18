@@ -26,6 +26,9 @@
           <span class="freshness-dot"></span>
           <span id="freshness-text">正在加载全美股数据...</span>
         </div>
+        <button type="button" class="btn btn-ghost" id="btn-exclusions">
+          排除名单 <span class="count-pill mono" id="exclude-count-badge">0</span>
+        </button>
         <button type="button" class="btn btn-ghost" id="btn-methodology">计算口径说明</button>
         <button type="button" class="btn btn-primary" id="btn-export-csv">导出 CSV</button>
       </div>
@@ -126,6 +129,11 @@
         </div>
 
         <label class="toggle-check">
+          <input type="checkbox" id="chk-apply-exclusions" checked />
+          <span>隐藏排除名单</span>
+        </label>
+
+        <label class="toggle-check">
           <input type="checkbox" id="chk-no-dilution" />
           <span>仅看无净稀释 (回购 ≥ 增发)</span>
         </label>
@@ -144,6 +152,11 @@
       <div class="summary-item">
         <span class="summary-label">符合条件</span>
         <span class="summary-value mono" id="stat-matched">—</span>
+      </div>
+      <div class="summary-sep"></div>
+      <div class="summary-item">
+        <span class="summary-label">已排除</span>
+        <span class="summary-value mono" id="stat-excluded">0</span>
       </div>
       <div class="summary-sep"></div>
       <div class="summary-item">
@@ -203,11 +216,12 @@
                 <span id="th-buyback-label">净回购注销率</span><span class="sort-icon"></span>
               </th>
               <th class="col-period">财报基准</th>
+              <th class="col-action">操作</th>
             </tr>
           </thead>
           <tbody id="table-body">
             <tr>
-              <td colspan="9" class="table-state">正在加载全美股财报数据...</td>
+              <td colspan="10" class="table-state">正在加载全美股财报数据...</td>
             </tr>
           </tbody>
         </table>
@@ -300,6 +314,70 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- Exclusion Manager Modal -->
+  <div class="modal-backdrop" id="exclude-modal-backdrop" hidden>
+    <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="exclude-modal-title">
+      <div class="modal-header">
+        <div>
+          <h2 id="exclude-modal-title">排除名单管理（个人私有隔离）</h2>
+          <p class="modal-sub">
+            你在页面上的排除操作仅保存在<strong>当前浏览器本地</strong>，公开访客无法修改你的名单；如需跨设备同步且保持只读，可导出 JSON 提交到自己仓库的 <code>docs/data/excluded.json</code>。
+          </p>
+        </div>
+        <button type="button" class="icon-btn" id="btn-close-exclude-modal" aria-label="关闭弹窗">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="exclude-toolbar">
+          <div class="exclude-add-form">
+            <input id="input-exclude-ticker" type="text" placeholder="股票代码 (如 VZ)" maxlength="10" class="mono" />
+            <input id="input-exclude-reason" type="text" placeholder="排除理由（可选，如：增长乏力）" />
+            <button type="button" class="btn btn-primary btn-sm" id="btn-add-exclude">加入排除</button>
+          </div>
+
+          <div class="exclude-io-actions">
+            <label class="btn btn-ghost btn-sm file-btn">
+              导入 JSON 文件
+              <input type="file" id="input-import-json-file" accept=".json,application/json" hidden />
+            </label>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-paste-json">粘贴 JSON</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-export-exclude-json">导出 JSON</button>
+            <button type="button" class="btn btn-text btn-sm" id="btn-clear-local-exclusions">清空本地新增</button>
+          </div>
+        </div>
+
+        <div class="paste-json-box" id="paste-json-box" hidden>
+          <textarea id="textarea-paste-json" rows="4" class="mono" placeholder='支持多种格式：&#10;["VZ", "T", "INTC"]&#10;或 {"VZ": "增长乏力", "INTC": "竞争格局差"}&#10;或 {"excluded": [{"ticker": "VZ", "reason": "一般"}]}'></textarea>
+          <div class="paste-json-footer">
+            <span class="paste-hint" id="import-status-msg">支持数组、键值对象或带 reason 字段的对象数组</span>
+            <div class="paste-btns">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-import-replace">覆盖本地名单</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-import-merge">合并导入</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="exclude-list-controls">
+          <label class="toggle-check">
+            <input type="checkbox" id="chk-use-repo-exclusions" checked />
+            <span>合并加载仓库只读默认名单 (<span id="repo-exclude-count" class="mono">0</span>)</span>
+          </label>
+          <input id="input-search-excluded" type="search" placeholder="筛选已排除代码..." class="exclude-search" />
+        </div>
+
+        <div class="exclude-list-wrap" id="exclude-list-wrap">
+          <p class="exclude-empty">当前没有排除任何股票。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Undo Toast -->
+  <div class="toast" id="toast" hidden role="status" aria-live="polite">
+    <span id="toast-msg"></span>
+    <button type="button" class="toast-undo" id="btn-toast-undo">撤销</button>
   </div>
 
   <script src="./app.js"></script>

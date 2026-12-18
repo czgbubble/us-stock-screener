@@ -1,9 +1,14 @@
 (() => {
   "use strict";
 
+  const LS_LOCAL_EXCLUDED = "us_screener_excluded_v1";
+  const LS_UNEXCLUDED_REPO = "us_screener_unexcluded_repo_v1";
+  const LS_USE_REPO = "us_screener_use_repo_excluded_v1";
+
   const STATE = {
     allStocks: [],
     filtered: [],
+    excludedInCurrentFilter: 0,
     meta: null,
     mode: "sry", // "sry" (share reduction) | "cfby" (cash flow net buyback) | "dy" (dividend only)
     minNetMargin: 10,
@@ -11,12 +16,21 @@
     search: "",
     sector: "",
     minMarketCap: 0,
+    applyExclusions: true,
+    useRepoExclusions: true,
     noDilutionOnly: false,
     capOutlier: false,
     sortKey: "mc",
     sortDir: "desc",
     page: 1,
     pageSize: 50,
+    // Exclusion maps: ticker -> reason string
+    repoExcluded: {},
+    localExcluded: {},
+    unexcludedRepo: new Set(),
+    activeDrawerTicker: null,
+    lastUndoAction: null,
+    toastTimer: null,
   };
 
   const SECTOR_ZH = {
@@ -85,6 +99,284 @@
       .replace(/"/g, "&quot;");
   }
 
+  function normTicker(t) {
+    return String(t || "")
+      .trim()
+      .toUpperCase()
+      .replace(/[./]/g, "-");
+  }
+
+  // =========================================================================
+  // Exclusion List Persistence & Flexible JSON Parser
+  // =========================================================================
+
+  function loadLocalExclusions() {
+    try {
+      const raw = localStorage.getItem(LS_LOCAL_EXCLUDED);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          STATE.localExcluded = parsed;
+        }
+      }
+      const rawUnex = localStorage.getItem(LS_UNEXCLUDED_REPO);
+      if (rawUnex) {
+        const arr = JSON.parse(rawUnex);
+        if (Array.isArray(arr)) STATE.unexcludedRepo = new Set(arr.map(normTicker));
+      }
+      const rawUseRepo = localStorage.getItem(LS_USE_REPO);
+      if (rawUseRepo !== null) {
+        STATE.useRepoExclusions = rawUseRepo === "true";
+      }
+    } catch {
+      // Ignore storage errors (e.g., private browsing restrictions)
+    }
+  }
+
+  function saveLocalExclusions() {
+    try {
+      localStorage.setItem(LS_LOCAL_EXCLUDED, JSON.stringify(STATE.localExcluded));
+      localStorage.setItem(LS_UNEXCLUDED_REPO, JSON.stringify([...STATE.unexcludedRepo]));
+      localStorage.setItem(LS_USE_REPO, String(STATE.useRepoExclusions));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  /**
+   * Parse user-supplied exclusion JSON in any of these formats:
+   *  1. ["VZ", "T", "INTC"]
+   *  2. {"VZ": "增长乏力", "INTC": "竞争恶化"}
+   *  3. [{"ticker": "VZ", "reason": "一般"}] (also accepts symbol / code / note)
+   *  4. {"excluded": <any of 1, 2, or 3>}
+   */
+  function parseExclusionJson(rawObj) {
+    const out = {};
+    let source = rawObj;
+    if (source && typeof source === "object" && !Array.isArray(source)) {
+      if (Array.isArray(source.excluded) || (source.excluded && typeof source.excluded === "object")) {
+        source = source.excluded;
+      } else if (Array.isArray(source.tickers)) {
+        source = source.tickers;
+      }
+    }
+
+    if (Array.isArray(source)) {
+      for (const item of source) {
+        if (typeof item === "string") {
+          const tk = normTicker(item);
+          if (tk) out[tk] = "";
+        } else if (item && typeof item === "object") {
+          const tk = normTicker(item.ticker || item.symbol || item.code || item.t);
+          if (tk) {
+            out[tk] = String(item.reason || item.note || item.comment || "").trim();
+          }
+        }
+      }
+    } else if (source && typeof source === "object") {
+      for (const [k, v] of Object.entries(source)) {
+        if (k === "description" || k === "updated_at" || k === "meta") continue;
+        const tk = normTicker(k);
+        if (!tk) continue;
+        if (typeof v === "string") {
+          out[tk] = v.trim();
+        } else if (v && typeof v === "object") {
+          out[tk] = String(v.reason || v.note || "").trim();
+        } else if (v) {
+          out[tk] = "";
+        }
+      }
+    } else {
+      throw new Error("无法识别的 JSON 格式，请提供数组或键值对象");
+    }
+
+    return out;
+  }
+
+  function getEffectiveExcludedMap() {
+    const merged = new Map(); // ticker -> { reason, source: "repo" | "local" }
+    if (STATE.useRepoExclusions) {
+      for (const [tk, reason] of Object.entries(STATE.repoExcluded)) {
+        if (!STATE.unexcludedRepo.has(tk)) {
+          merged.set(tk, { reason: reason || "", source: "repo" });
+        }
+      }
+    }
+    for (const [tk, reason] of Object.entries(STATE.localExcluded)) {
+      merged.set(tk, { reason: reason || "", source: "local" });
+    }
+    return merged;
+  }
+
+  function isTickerExcluded(ticker) {
+    const tk = normTicker(ticker);
+    if (Object.prototype.hasOwnProperty.call(STATE.localExcluded, tk)) return true;
+    if (
+      STATE.useRepoExclusions &&
+      Object.prototype.hasOwnProperty.call(STATE.repoExcluded, tk) &&
+      !STATE.unexcludedRepo.has(tk)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function excludeTicker(ticker, reason = "", showUndo = true) {
+    const tk = normTicker(ticker);
+    if (!tk) return;
+    STATE.unexcludedRepo.delete(tk);
+    STATE.localExcluded[tk] = String(reason || "").trim();
+    saveLocalExclusions();
+    updateExclusionBadges();
+    applyFiltersAndSort();
+    if (STATE.activeDrawerTicker === tk) openDrawer(tk);
+    if (showUndo) {
+      showToast(`已将 ${tk} 加入本地排除名单`, () => {
+        restoreTicker(tk, false);
+      });
+    }
+  }
+
+  function restoreTicker(ticker, showUndo = false) {
+    const tk = normTicker(ticker);
+    if (!tk) return;
+    const prevLocalReason = STATE.localExcluded[tk];
+    const hadLocal = Object.prototype.hasOwnProperty.call(STATE.localExcluded, tk);
+    delete STATE.localExcluded[tk];
+    if (Object.prototype.hasOwnProperty.call(STATE.repoExcluded, tk)) {
+      STATE.unexcludedRepo.add(tk);
+    }
+    saveLocalExclusions();
+    updateExclusionBadges();
+    applyFiltersAndSort();
+    if (STATE.activeDrawerTicker === tk) openDrawer(tk);
+    if (showUndo) {
+      showToast(`已恢复显示 ${tk}`, () => {
+        if (hadLocal) {
+          excludeTicker(tk, prevLocalReason || "", false);
+        } else {
+          STATE.unexcludedRepo.delete(tk);
+          saveLocalExclusions();
+          updateExclusionBadges();
+          applyFiltersAndSort();
+        }
+      });
+    }
+  }
+
+  function showToast(msg, undoFn) {
+    const toast = $("toast");
+    $("toast-msg").textContent = msg;
+    STATE.lastUndoAction = undoFn || null;
+    $("btn-toast-undo").hidden = !undoFn;
+    toast.hidden = false;
+    clearTimeout(STATE.toastTimer);
+    STATE.toastTimer = setTimeout(() => {
+      toast.hidden = true;
+      STATE.lastUndoAction = null;
+    }, 5000);
+  }
+
+  function updateExclusionBadges() {
+    const eff = getEffectiveExcludedMap();
+    const badge = $("exclude-count-badge");
+    badge.textContent = String(eff.size);
+    badge.classList.toggle("has-items", eff.size > 0);
+    $("repo-exclude-count").textContent = String(Object.keys(STATE.repoExcluded).length);
+    if (!$("exclude-modal-backdrop").hidden) {
+      renderExclusionModalList();
+    }
+  }
+
+  function renderExclusionModalList() {
+    const wrap = $("exclude-list-wrap");
+    const q = ($("input-search-excluded").value || "").trim().toLowerCase();
+    const eff = getEffectiveExcludedMap();
+    const entries = [...eff.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+
+    const filtered = q
+      ? entries.filter(([tk, info]) => `${tk} ${info.reason}`.toLowerCase().includes(q))
+      : entries;
+
+    if (!filtered.length) {
+      wrap.innerHTML = `<p class="exclude-empty">${
+        entries.length ? "没有匹配的已排除代码。" : "当前没有排除任何股票。可在表格中点击「排除」或导入你的 JSON 名单。"
+      }</p>`;
+      return;
+    }
+
+    const stockNameMap = new Map(STATE.allStocks.map((s) => [s.t, s.n]));
+    wrap.innerHTML = filtered
+      .map(([tk, info]) => {
+        const cname = stockNameMap.get(tk) || "";
+        const desc = info.reason || cname || "—";
+        const srcBadge =
+          info.source === "repo"
+            ? `<span class="source-tag repo">仓库只读</span>`
+            : `<span class="source-tag local">本地私有</span>`;
+        return `
+          <div class="exclude-row">
+            <div class="exclude-row-left">
+              <span class="exclude-ticker">${escHtml(tk)}</span>
+              ${srcBadge}
+              <span class="exclude-reason" title="${escHtml(desc)}">${escHtml(desc)}</span>
+            </div>
+            <button type="button" class="btn btn-text btn-sm" data-restore="${escHtml(tk)}">恢复</button>
+          </div>`;
+      })
+      .join("");
+  }
+
+  function exportExclusionJson() {
+    const eff = getEffectiveExcludedMap();
+    const list = [...eff.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([ticker, info]) => (info.reason ? { ticker, reason: info.reason } : { ticker }));
+
+    const payload = {
+      description: "我的美股排除名单（可本地导入，或由仓库拥有者提交至 docs/data/excluded.json 作为只读默认名单）",
+      updated_at: new Date().toISOString(),
+      excluded: list,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "excluded.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function applyImportedJson(text, replaceMode) {
+    const statusEl = $("import-status-msg");
+    try {
+      const raw = JSON.parse(text);
+      const parsed = parseExclusionJson(raw);
+      const count = Object.keys(parsed).length;
+      if (replaceMode) {
+        STATE.localExcluded = { ...parsed };
+      } else {
+        Object.assign(STATE.localExcluded, parsed);
+      }
+      for (const tk of Object.keys(parsed)) {
+        STATE.unexcludedRepo.delete(tk);
+      }
+      saveLocalExclusions();
+      updateExclusionBadges();
+      applyFiltersAndSort();
+      statusEl.className = "paste-hint ok";
+      statusEl.textContent = `已成功${replaceMode ? "覆盖" : "合并"}导入 ${count} 只排除股票（仅保存在当前浏览器本地）。`;
+      showToast(`已导入 ${count} 只排除股票`, null);
+    } catch (err) {
+      statusEl.className = "paste-hint error";
+      statusEl.textContent = `导入失败：${err.message}`;
+    }
+  }
+
+  // =========================================================================
+  // Core Screener Logic
+  // =========================================================================
+
   function getActiveBuyback(stock) {
     if (STATE.mode === "sry") return stock.sry;
     if (STATE.mode === "cfby") return stock.cfby;
@@ -118,8 +410,11 @@
     const q = STATE.search.trim().toLowerCase();
     const minNM = STATE.minNetMargin;
     const minTY = STATE.minTotalYield;
+    const effExcluded = STATE.applyExclusions ? getEffectiveExcludedMap() : null;
 
     const filtered = [];
+    let excludedHits = 0;
+
     for (const stock of STATE.allStocks) {
       const activeTY = getActiveTotalYield(stock);
       const activeBY = getActiveBuyback(stock);
@@ -145,6 +440,11 @@
       if (q) {
         const hay = `${stock.t} ${stock.n} ${stock.i || ""}`.toLowerCase();
         if (!hay.includes(q)) continue;
+      }
+
+      if (effExcluded && effExcluded.has(normTicker(stock.t))) {
+        excludedHits++;
+        continue;
       }
 
       filtered.push(stock);
@@ -176,6 +476,7 @@
     });
 
     STATE.filtered = filtered;
+    STATE.excludedInCurrentFilter = excludedHits;
     const totalPages = Math.max(1, Math.ceil(filtered.length / STATE.pageSize));
     if (STATE.page > totalPages) STATE.page = 1;
 
@@ -188,6 +489,7 @@
     const total = STATE.allStocks.length;
     const matched = STATE.filtered.length;
     $("stat-matched").textContent = `${matched.toLocaleString()} / ${total.toLocaleString()}`;
+    $("stat-excluded").textContent = String(STATE.excludedInCurrentFilter);
 
     const medNM = median(STATE.filtered.map((s) => s.nm));
     const medTY = median(STATE.filtered.map((s) => getActiveTotalYield(s)));
@@ -203,7 +505,7 @@
   }
 
   function buildYieldBar(dy, by) {
-    const maxScale = 12; // 12% fills 100% of visual bar width
+    const maxScale = 12;
     const divW = Math.min(100, Math.max(0, ((dy || 0) / maxScale) * 100));
     const buyVal = by || 0;
     if (buyVal >= 0) {
@@ -228,7 +530,7 @@
     if (!STATE.filtered.length) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="9" class="table-state">
+          <td colspan="10" class="table-state">
             没有符合当前筛选条件的美股，请尝试放宽净利润率或综合股息率阈值。
           </td>
         </tr>`;
@@ -242,8 +544,10 @@
       const by = getActiveBuyback(s);
       const nmHigh = s.nm !== null && s.nm >= 10;
       const tyClass = ty !== null && ty >= 3 ? "strong" : ty !== null && ty < 0 ? "neg" : "";
-      const byClass = by === null || by === undefined ? "val-muted" : by > 0 ? "val-pos" : by < 0 ? "val-neg" : "val-muted";
+      const byClass =
+        by === null || by === undefined ? "val-muted" : by > 0 ? "val-pos" : by < 0 ? "val-neg" : "val-muted";
       const dyClass = s.dy > 0 ? "" : "val-muted";
+      const excluded = isTickerExcluded(s.t);
 
       return `
         <tr data-ticker="${escHtml(s.t)}">
@@ -271,6 +575,14 @@
           <td class="num ${dyClass}">${fmtPct(s.dy)}</td>
           <td class="num ${byClass}">${STATE.mode === "dy" ? "—" : fmtPct(by, true)}</td>
           <td class="period-cell">${escHtml(s.per || "—")}</td>
+          <td class="action-cell">
+            <button
+              type="button"
+              class="row-exclude-btn ${excluded ? "is-excluded" : ""}"
+              data-action-exclude="${escHtml(s.t)}"
+              title="${excluded ? "点击从排除名单恢复" : "加入本地排除名单"}"
+            >${excluded ? "恢复" : "排除"}</button>
+          </td>
         </tr>`;
     });
 
@@ -292,11 +604,16 @@
   function openDrawer(ticker) {
     const stock = STATE.allStocks.find((s) => s.t === ticker);
     if (!stock) return;
+    STATE.activeDrawerTicker = stock.t;
 
     $("d-ticker").textContent = stock.t;
     $("d-exchange").textContent = stock.x || "US";
     $("d-name").textContent = stock.n;
     $("d-sector").textContent = [stock.s, stock.i].filter(Boolean).join(" · ");
+
+    const excluded = isTickerExcluded(stock.t);
+    const effMap = getEffectiveExcludedMap();
+    const exInfo = effMap.get(normTicker(stock.t));
 
     const shDiff =
       stock.sh_curr !== null && stock.sh_prev !== null ? stock.sh_prev - stock.sh_curr : null;
@@ -315,6 +632,19 @@
     const tvUrl = `https://www.tradingview.com/symbols/${encodeURIComponent(stock.t)}/`;
 
     $("drawer-body").innerHTML = `
+      <div class="drawer-exclude-bar ${excluded ? "is-excluded" : ""}">
+        <span class="drawer-exclude-status">
+          ${
+            excluded
+              ? `已在排除名单中${exInfo && exInfo.reason ? `（${escHtml(exInfo.reason)}）` : ""}`
+              : "觉得这家公司质地一般？可加入你的本地排除名单"
+          }
+        </span>
+        <button type="button" class="btn ${excluded ? "btn-ghost" : "btn-primary"} btn-sm" id="btn-drawer-toggle-exclude">
+          ${excluded ? "恢复显示" : "排除此股"}
+        </button>
+      </div>
+
       <div class="drawer-kpi-grid">
         <div class="kpi-box">
           <div class="kpi-label">净利润率 (${escHtml(stock.per || "TTM")})</div>
@@ -356,7 +686,7 @@
         <h3>现金分红明细</h3>
         <div class="kv-list">
           <div class="kv-row">
-            <span class="kv-key">现金分红支出 (TTM/年报)</span>
+            <span class="kv-key">现金分红支出 (年报/TTM)</span>
             <span class="kv-val">${fmtMoney(stock.div)}</span>
           </div>
           <div class="kv-row">
@@ -387,7 +717,7 @@
           </div>
         </div>
         <p class="drawer-note">
-          注：当期与上年同期稀释股本取自同一份 SEC 财报，已自动完成拆股复权，并扣除所有增发及股权激励（SBC）带来的股本稀释。
+          注：稀释股本取自经审计且已拆股复权的 GAAP 利润表，已扣除所有增发及股权激励（SBC）带来的股本稀释。
         </p>
       </div>
 
@@ -427,6 +757,14 @@
       </div>
     `;
 
+    $("btn-drawer-toggle-exclude").addEventListener("click", () => {
+      if (isTickerExcluded(stock.t)) {
+        restoreTicker(stock.t, true);
+      } else {
+        excludeTicker(stock.t, "", true);
+      }
+    });
+
     $("drawer-backdrop").hidden = false;
     const drawer = $("detail-drawer");
     drawer.setAttribute("aria-hidden", "false");
@@ -434,6 +772,7 @@
   }
 
   function closeDrawer() {
+    STATE.activeDrawerTicker = null;
     const drawer = $("detail-drawer");
     drawer.classList.remove("open");
     drawer.setAttribute("aria-hidden", "true");
@@ -576,6 +915,12 @@
       applyFiltersAndSort();
     });
 
+    $("chk-apply-exclusions").addEventListener("change", (e) => {
+      STATE.applyExclusions = e.target.checked;
+      STATE.page = 1;
+      applyFiltersAndSort();
+    });
+
     $("chk-no-dilution").addEventListener("change", (e) => {
       STATE.noDilutionOnly = e.target.checked;
       STATE.page = 1;
@@ -594,6 +939,7 @@
       STATE.search = "";
       STATE.sector = "";
       STATE.minMarketCap = 0;
+      STATE.applyExclusions = true;
       STATE.noDilutionOnly = false;
       STATE.capOutlier = false;
       STATE.page = 1;
@@ -605,6 +951,7 @@
       $("input-search").value = "";
       $("select-sector").value = "";
       $("select-mcap").value = "0";
+      $("chk-apply-exclusions").checked = true;
       $("chk-no-dilution").checked = false;
       $("chk-cap-outlier").checked = false;
 
@@ -630,8 +977,19 @@
       });
     });
 
-    // Row click -> detail drawer
+    // Table row click (detail drawer OR inline exclude button)
     $("table-body").addEventListener("click", (e) => {
+      const exBtn = e.target.closest("button[data-action-exclude]");
+      if (exBtn) {
+        e.stopPropagation();
+        const tk = exBtn.dataset.actionExclude;
+        if (isTickerExcluded(tk)) {
+          restoreTicker(tk, true);
+        } else {
+          excludeTicker(tk, "", true);
+        }
+        return;
+      }
       const tr = e.target.closest("tr[data-ticker]");
       if (!tr) return;
       openDrawer(tr.dataset.ticker);
@@ -678,11 +1036,107 @@
       if (e.target === $("modal-backdrop")) $("modal-backdrop").hidden = true;
     });
 
-    // Escape key closes drawer & modal
+    // Exclusion Manager modal
+    $("btn-exclusions").addEventListener("click", () => {
+      $("chk-use-repo-exclusions").checked = STATE.useRepoExclusions;
+      renderExclusionModalList();
+      $("exclude-modal-backdrop").hidden = false;
+    });
+    $("btn-close-exclude-modal").addEventListener("click", () => {
+      $("exclude-modal-backdrop").hidden = true;
+    });
+    $("exclude-modal-backdrop").addEventListener("click", (e) => {
+      if (e.target === $("exclude-modal-backdrop")) $("exclude-modal-backdrop").hidden = true;
+    });
+
+    $("btn-add-exclude").addEventListener("click", () => {
+      const tkInput = $("input-exclude-ticker");
+      const reasonInput = $("input-exclude-reason");
+      const tk = normTicker(tkInput.value);
+      if (!tk) return;
+      excludeTicker(tk, reasonInput.value, false);
+      tkInput.value = "";
+      reasonInput.value = "";
+      tkInput.focus();
+    });
+
+    $("input-exclude-ticker").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") $("btn-add-exclude").click();
+    });
+
+    $("input-exclude-reason").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") $("btn-add-exclude").click();
+    });
+
+    $("input-import-json-file").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        $("paste-json-box").hidden = false;
+        $("textarea-paste-json").value = String(reader.result || "");
+        applyImportedJson(String(reader.result || ""), false);
+      };
+      reader.readAsText(file, "utf-8");
+      e.target.value = "";
+    });
+
+    $("btn-toggle-paste-json").addEventListener("click", () => {
+      const box = $("paste-json-box");
+      box.hidden = !box.hidden;
+      if (!box.hidden) $("textarea-paste-json").focus();
+    });
+
+    $("btn-import-merge").addEventListener("click", () => {
+      applyImportedJson($("textarea-paste-json").value, false);
+    });
+
+    $("btn-import-replace").addEventListener("click", () => {
+      applyImportedJson($("textarea-paste-json").value, true);
+    });
+
+    $("btn-export-exclude-json").addEventListener("click", exportExclusionJson);
+
+    $("btn-clear-local-exclusions").addEventListener("click", () => {
+      if (!Object.keys(STATE.localExcluded).length && !STATE.unexcludedRepo.size) return;
+      STATE.localExcluded = {};
+      STATE.unexcludedRepo.clear();
+      saveLocalExclusions();
+      updateExclusionBadges();
+      applyFiltersAndSort();
+      showToast("已清空本地排除修改", null);
+    });
+
+    $("chk-use-repo-exclusions").addEventListener("change", (e) => {
+      STATE.useRepoExclusions = e.target.checked;
+      saveLocalExclusions();
+      updateExclusionBadges();
+      applyFiltersAndSort();
+    });
+
+    $("input-search-excluded").addEventListener("input", renderExclusionModalList);
+
+    $("exclude-list-wrap").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-restore]");
+      if (!btn) return;
+      restoreTicker(btn.dataset.restore, false);
+    });
+
+    // Undo Toast button
+    $("btn-toast-undo").addEventListener("click", () => {
+      if (typeof STATE.lastUndoAction === "function") {
+        STATE.lastUndoAction();
+      }
+      $("toast").hidden = true;
+      STATE.lastUndoAction = null;
+    });
+
+    // Escape key closes drawer & modals
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         closeDrawer();
         $("modal-backdrop").hidden = true;
+        $("exclude-modal-backdrop").hidden = true;
       }
     });
 
@@ -690,8 +1144,23 @@
     $("btn-export-csv").addEventListener("click", exportCsv);
   }
 
+  async function loadRepoExclusions() {
+    try {
+      const resp = await fetch("./data/excluded.json", { cache: "no-cache" });
+      if (!resp.ok) return;
+      const raw = await resp.json();
+      STATE.repoExcluded = parseExclusionJson(raw);
+    } catch {
+      STATE.repoExcluded = {};
+    }
+  }
+
   async function init() {
+    loadLocalExclusions();
     bindEvents();
+    await loadRepoExclusions();
+    updateExclusionBadges();
+
     try {
       const resp = await fetch("./data/stocks.json", { cache: "no-cache" });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -716,7 +1185,7 @@
       $("freshness-text").textContent = "数据加载失败";
       $("table-body").innerHTML = `
         <tr>
-          <td colspan="9" class="table-state">
+          <td colspan="10" class="table-state">
             无法加载 <code>docs/data/stocks.json</code>（${escHtml(err.message)}）。请确认 GitHub Actions 数据更新任务已完成。
           </td>
         </tr>`;

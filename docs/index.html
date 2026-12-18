@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>美股股东回报筛选器 · 净利润率 &amp; 股息+净回购注销</title>
+  <meta name="description" content="全美股股票筛选器：基于 SEC EDGAR 官方财报与市场数据，筛选净利润率与综合股东回报率（现金股息率 + 扣除增发稀释后的净回购注销率）。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">US</div>
+        <div>
+          <h1 class="brand-title">美股股东回报筛选器</h1>
+          <p class="brand-sub">全美股 · 净利润率 &amp; 现金分红 + 净回购注销（扣除增发稀释）</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="freshness" id="freshness-badge" title="数据更新时间与覆盖范围">
+          <span class="freshness-dot"></span>
+          <span id="freshness-text">正在加载全美股数据...</span>
+        </div>
+        <button type="button" class="btn btn-ghost" id="btn-methodology">计算口径说明</button>
+        <button type="button" class="btn btn-primary" id="btn-export-csv">导出 CSV</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Filter Panel -->
+    <section class="panel filter-panel" aria-label="筛选条件">
+      <div class="filter-row filter-row-primary">
+        <div class="filter-group">
+          <label class="filter-label" for="input-net-margin">
+            净利润率 (Net Margin)
+            <span class="label-hint">TTM / 年报</span>
+          </label>
+          <div class="input-with-presets">
+            <div class="num-input-wrap">
+              <span class="num-prefix">&gt;</span>
+              <input id="input-net-margin" type="number" step="1" value="10" aria-label="最小净利润率百分比" />
+              <span class="num-suffix">%</span>
+            </div>
+            <div class="preset-group" data-target="input-net-margin">
+              <button type="button" class="chip" data-val="">不限</button>
+              <button type="button" class="chip active" data-val="10">10%</button>
+              <button type="button" class="chip" data-val="15">15%</button>
+              <button type="button" class="chip" data-val="20">20%</button>
+              <button type="button" class="chip" data-val="30">30%</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label" for="input-total-yield">
+            综合股息率 (股息 + 净回购注销)
+            <span class="label-hint" id="yield-formula-hint">现金股息 + 股本净缩减</span>
+          </label>
+          <div class="input-with-presets">
+            <div class="num-input-wrap">
+              <span class="num-prefix">&gt;</span>
+              <input id="input-total-yield" type="number" step="0.5" value="3" aria-label="最小综合股息率百分比" />
+              <span class="num-suffix">%</span>
+            </div>
+            <div class="preset-group" data-target="input-total-yield">
+              <button type="button" class="chip" data-val="">不限</button>
+              <button type="button" class="chip active" data-val="3">3%</button>
+              <button type="button" class="chip" data-val="5">5%</button>
+              <button type="button" class="chip" data-val="8">8%</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="filter-group filter-group-mode">
+          <span class="filter-label">
+            回购注销口径
+            <span class="label-hint">自动扣除增发</span>
+          </span>
+          <div class="segmented" role="radiogroup" aria-label="回购注销计算口径">
+            <button type="button" class="seg-btn active" data-mode="sry" aria-pressed="true">
+              股本净缩减
+            </button>
+            <button type="button" class="seg-btn" data-mode="cfby" aria-pressed="false">
+              现金流净回购
+            </button>
+            <button type="button" class="seg-btn" data-mode="dy" aria-pressed="false">
+              仅现金股息
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="filter-divider"></div>
+
+      <div class="filter-row filter-row-secondary">
+        <div class="search-wrap">
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="input-search" type="search" placeholder="搜索代码或公司名 (如 AAPL, MSFT, Visa)..." autocomplete="off" />
+        </div>
+
+        <div class="select-wrap">
+          <label class="sr-only" for="select-sector">行业</label>
+          <select id="select-sector">
+            <option value="">全部行业</option>
+          </select>
+        </div>
+
+        <div class="select-wrap">
+          <label class="sr-only" for="select-mcap">最小市值</label>
+          <select id="select-mcap">
+            <option value="0">全部市值</option>
+            <option value="1000000000">市值 &gt; $1B</option>
+            <option value="10000000000">市值 &gt; $10B</option>
+            <option value="50000000000">市值 &gt; $50B</option>
+            <option value="100000000000">市值 &gt; $100B</option>
+          </select>
+        </div>
+
+        <label class="toggle-check">
+          <input type="checkbox" id="chk-no-dilution" />
+          <span>仅看无净稀释 (回购 ≥ 增发)</span>
+        </label>
+
+        <label class="toggle-check">
+          <input type="checkbox" id="chk-cap-outlier" />
+          <span>剔除异常高息 (&gt; 25%)</span>
+        </label>
+
+        <button type="button" class="btn btn-text" id="btn-reset">重置默认</button>
+      </div>
+    </section>
+
+    <!-- Summary Strip -->
+    <section class="summary-strip" aria-label="筛选统计">
+      <div class="summary-item">
+        <span class="summary-label">符合条件</span>
+        <span class="summary-value mono" id="stat-matched">—</span>
+      </div>
+      <div class="summary-sep"></div>
+      <div class="summary-item">
+        <span class="summary-label">中位净利润率</span>
+        <span class="summary-value mono" id="stat-median-nm">—</span>
+      </div>
+      <div class="summary-sep"></div>
+      <div class="summary-item">
+        <span class="summary-label">中位综合股息率</span>
+        <span class="summary-value mono positive" id="stat-median-ty">—</span>
+      </div>
+      <div class="summary-sep"></div>
+      <div class="summary-item">
+        <span class="summary-label">中位现金股息率</span>
+        <span class="summary-value mono" id="stat-median-dy">—</span>
+      </div>
+      <div class="summary-sep"></div>
+      <div class="summary-item">
+        <span class="summary-label">中位净回购注销率</span>
+        <span class="summary-value mono" id="stat-median-by">—</span>
+      </div>
+      <div class="legend-inline">
+        <span class="legend-tag"><i class="dot dot-div"></i>现金股息</span>
+        <span class="legend-tag"><i class="dot dot-buy"></i>净回购注销</span>
+        <span class="legend-tag"><i class="dot dot-dil"></i>净增发稀释</span>
+      </div>
+    </section>
+
+    <!-- Data Table -->
+    <section class="panel table-panel" aria-label="筛选结果列表">
+      <div class="table-scroll">
+        <table class="screener-table" id="screener-table">
+          <thead>
+            <tr>
+              <th class="col-stock sortable" data-sort="t">
+                <span>代码 / 公司</span><span class="sort-icon"></span>
+              </th>
+              <th class="col-sector sortable" data-sort="s">
+                <span>行业</span><span class="sort-icon"></span>
+              </th>
+              <th class="col-num sortable active-sort sort-desc" data-sort="mc">
+                <span>市值</span><span class="sort-icon"></span>
+              </th>
+              <th class="col-num sortable" data-sort="p">
+                <span>股价</span><span class="sort-icon"></span>
+              </th>
+              <th class="col-num sortable" data-sort="nm">
+                <span>净利润率</span><span class="sort-icon"></span>
+              </th>
+              <th class="col-yield sortable" data-sort="active_ty">
+                <span>综合股息率</span><span class="sort-icon"></span>
+              </th>
+              <th class="col-num sortable" data-sort="dy">
+                <span>现金股息率</span><span class="sort-icon"></span>
+              </th>
+              <th class="col-num sortable" data-sort="active_by">
+                <span id="th-buyback-label">净回购注销率</span><span class="sort-icon"></span>
+              </th>
+              <th class="col-period">财报基准</th>
+            </tr>
+          </thead>
+          <tbody id="table-body">
+            <tr>
+              <td colspan="9" class="table-state">正在加载全美股财报数据...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="table-footer">
+        <div class="footer-info" id="pagination-info">显示 0 条结果</div>
+        <div class="pagination-controls">
+          <label class="page-size-label">
+            每页
+            <select id="select-page-size">
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+              <option value="200">200</option>
+            </select>
+          </label>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-prev-page" disabled>上一页</button>
+          <span class="page-indicator mono" id="page-indicator">1 / 1</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-next-page" disabled>下一页</button>
+        </div>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <p>
+        数据来源：SEC EDGAR 官方 XBRL 财报（10-K / 10-Q / 20-F）、NASDAQ Screener 与 Yahoo Finance，由 GitHub Actions 自动定期更新。
+        仅供参考与研究，不构成任何投资建议。
+      </p>
+    </footer>
+  </main>
+
+  <!-- Stock Detail Drawer -->
+  <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+  <aside class="detail-drawer" id="detail-drawer" aria-hidden="true" aria-label="个股财务明细">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-ticker-row">
+          <h2 class="drawer-ticker mono" id="d-ticker">—</h2>
+          <span class="exchange-badge" id="d-exchange">—</span>
+        </div>
+        <p class="drawer-name" id="d-name">—</p>
+        <p class="drawer-meta" id="d-sector">—</p>
+      </div>
+      <button type="button" class="icon-btn" id="btn-close-drawer" aria-label="关闭明细">✕</button>
+    </div>
+
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <!-- Methodology Modal -->
+  <div class="modal-backdrop" id="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <h2 id="modal-title">指标定义与计算口径说明</h2>
+        <button type="button" class="icon-btn" id="btn-close-modal" aria-label="关闭弹窗">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="method-block">
+          <h3>1. 净利润率 (Net Profit Margin)</h3>
+          <p class="formula-box mono">净利润率 = TTM 净利润 ÷ TTM 营业收入 × 100%</p>
+          <p>优先使用 SEC EDGAR 最新 10-K 与 10-Q 拼接的过去 12 个月（TTM）数据；若无最新季报，则采用最近一期年报（10-K / 20-F）。</p>
+        </div>
+
+        <div class="method-block">
+          <h3>2. 现金股息率 (Cash Dividend Yield)</h3>
+          <p class="formula-box mono">现金股息率 = TTM 现金分红支出 ÷ 当前总市值 × 100%</p>
+          <p>取自现金流量表实际支付的普通股现金股息（Payments of Dividends），除以最新总市值。</p>
+        </div>
+
+        <div class="method-block">
+          <h3>3. 净回购注销率 — 股本净缩减口径（默认，严格扣除增发）</h3>
+          <p class="formula-box mono">净回购注销率 = (上年稀释股本 − 最新稀释股本) ÷ 上年稀释股本 × 100%</p>
+          <ul>
+            <li><strong>为什么不用单纯的回购金额？</strong> 许多美股公司虽然花钱回购，但同时通过股权激励（SBC）、期权行权或增发不断发行新股，或者回购后不注销又重新发放，导致股东实际持股比例并未上升。</li>
+            <li><strong>严格净注销：</strong> 只有当回购真正注销/减少流通股本，且超过全部增发与股权激励稀释时，稀释股本（Diluted Shares）才会净下降（正值）。若增发多于回购，该指标为<strong>负值</strong>，将直接抵减现金股息率。</li>
+            <li><strong>天然拆股复权：</strong> 本系统强制从<strong>同一份 SEC 财报文件（相同 Accession Number）</strong>中提取当期与上年同期稀释股本，依据 GAAP 追溯重述规则，天然免疫拆股/合股失真。</li>
+          </ul>
+        </div>
+
+        <div class="method-block">
+          <h3>4. 现金流净回购口径（可选对照）</h3>
+          <p class="formula-box mono">现金流净回购率 = (回购股票现金支出 − 增发及行权现金流入) ÷ 当前总市值 × 100%</p>
+          <p>可在顶部筛选栏一键切换，用于交叉核对现金流维度与股本维度的股东回报。</p>
+        </div>
+
+        <div class="method-block">
+          <h3>5. 综合股息率 (Total Shareholder Yield)</h3>
+          <p class="formula-box mono">综合股息率 = 现金股息率 + 净回购注销率</p>
+          <p>默认筛选条件为：<strong>净利润率 &gt; 10%</strong> 且 <strong>综合股息率 &gt; 3%</strong>。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

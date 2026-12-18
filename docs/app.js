@@ -1085,7 +1085,7 @@
               <span class="company-name" title="${escHtml(s.n)}">${escHtml(s.n)}</span>
               ${
                 excluded
-                  ? `<span class="row-excluded-reason" title="${escHtml(exReason || "已排除")}">已排除${exReason ? `：${escHtml(exReason)}` : ""}</span>`
+                  ? `<span class="row-excluded-reason" title="${escHtml(exReason || "未填写")}">已排除原因：${escHtml(exReason || "未填写")}</span>`
                   : ""
               }
             </div>
@@ -1185,7 +1185,7 @@
         excluded
           ? `
       <div class="drawer-reason-banner">
-        <span class="drawer-reason-text"><strong>排除原因：</strong>${escHtml(exReason || "未填写原因")}</span>
+        <span class="drawer-reason-text"><strong>已排除原因：</strong>${escHtml(exReason || "未填写")}</span>
         <button type="button" class="btn btn-text btn-sm" id="btn-drawer-edit-reason">修改原因</button>
       </div>`
           : ""

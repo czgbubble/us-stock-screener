@@ -915,57 +915,72 @@
     const filtered = [];
     let excludedHits = 0;
 
-    for (const stock of STATE.allStocks) {
-      if (STATE.favoritesOnly && !isTickerFavorite(stock.t)) {
-        continue;
-      }
-
-      if (!passesConsecutiveYears(stock, years, minNM, minTY)) {
-        continue;
-      }
-      if (STATE.sector && (stock.s || "Other") !== STATE.sector) {
-        continue;
-      }
-      if (STATE.minMarketCap > 0 && (stock.mc || 0) < STATE.minMarketCap) {
-        continue;
-      }
-      if (q) {
+    if (q) {
+      // Global search across ALL US stocks regardless of filters or exclusions
+      for (const stock of STATE.allStocks) {
         const hay = `${stock.t} ${stock.n} ${stock.i || ""}`.toLowerCase();
-        if (!hay.includes(q)) continue;
+        if (hay.includes(q)) {
+          filtered.push(stock);
+        }
+      }
+      // Prioritize exact ticker match -> ticker prefix match -> Market Cap descending
+      filtered.sort((a, b) => {
+        const at = a.t.toLowerCase();
+        const bt = b.t.toLowerCase();
+        const aExact = at === q ? 2 : at.startsWith(q) ? 1 : 0;
+        const bExact = bt === q ? 2 : bt.startsWith(q) ? 1 : 0;
+        if (aExact !== bExact) return bExact - aExact;
+        return (b.mc || 0) - (a.mc || 0);
+      });
+    } else {
+      for (const stock of STATE.allStocks) {
+        if (STATE.favoritesOnly && !isTickerFavorite(stock.t)) {
+          continue;
+        }
+
+        if (!passesConsecutiveYears(stock, years, minNM, minTY)) {
+          continue;
+        }
+        if (STATE.sector && (stock.s || "Other") !== STATE.sector) {
+          continue;
+        }
+        if (STATE.minMarketCap > 0 && (stock.mc || 0) < STATE.minMarketCap) {
+          continue;
+        }
+
+        if (effExcluded && effExcluded.has(normTicker(stock.t))) {
+          excludedHits++;
+          continue;
+        }
+
+        filtered.push(stock);
       }
 
-      if (effExcluded && effExcluded.has(normTicker(stock.t))) {
-        excludedHits++;
-        continue;
-      }
+      // Sort
+      const key = STATE.sortKey;
+      const dir = STATE.sortDir === "asc" ? 1 : -1;
+      filtered.sort((a, b) => {
+        let va, vb;
+        if (key === "active_ty") {
+          va = getActiveTotalYield(a);
+          vb = getActiveTotalYield(b);
+        } else if (key === "active_by") {
+          va = getActiveBuyback(a);
+          vb = getActiveBuyback(b);
+        } else {
+          va = a[key];
+          vb = b[key];
+        }
 
-      filtered.push(stock);
+        if (typeof va === "string" || typeof vb === "string") {
+          return String(va || "").localeCompare(String(vb || "")) * dir;
+        }
+        const na = va === null || va === undefined ? -Infinity : va;
+        const nb = vb === null || vb === undefined ? -Infinity : vb;
+        if (na === nb) return (b.mc || 0) - (a.mc || 0);
+        return (na - nb) * dir;
+      });
     }
-
-    // Sort
-    const key = STATE.sortKey;
-    const dir = STATE.sortDir === "asc" ? 1 : -1;
-    filtered.sort((a, b) => {
-      let va, vb;
-      if (key === "active_ty") {
-        va = getActiveTotalYield(a);
-        vb = getActiveTotalYield(b);
-      } else if (key === "active_by") {
-        va = getActiveBuyback(a);
-        vb = getActiveBuyback(b);
-      } else {
-        va = a[key];
-        vb = b[key];
-      }
-
-      if (typeof va === "string" || typeof vb === "string") {
-        return String(va || "").localeCompare(String(vb || "")) * dir;
-      }
-      const na = va === null || va === undefined ? -Infinity : va;
-      const nb = vb === null || vb === undefined ? -Infinity : vb;
-      if (na === nb) return (b.mc || 0) - (a.mc || 0);
-      return (na - nb) * dir;
-    });
 
     STATE.filtered = filtered;
     STATE.excludedInCurrentFilter = excludedHits;
@@ -1094,8 +1109,11 @@
     const totalPages = Math.max(1, Math.ceil(total / STATE.pageSize));
     const start = total ? (STATE.page - 1) * STATE.pageSize + 1 : 0;
     const end = Math.min(total, STATE.page * STATE.pageSize);
+    const q = STATE.search.trim();
 
-    $("pagination-info").textContent = `显示第 ${start}–${end} 条，共 ${total.toLocaleString()} 条结果`;
+    $("pagination-info").textContent = q
+      ? `全局搜索 "${q}"：显示第 ${start}–${end} 条，共 ${total.toLocaleString()} 只美股（已忽略上方筛选与排除限制）`
+      : `显示第 ${start}–${end} 条，共 ${total.toLocaleString()} 条结果`;
     $("page-indicator").textContent = `${STATE.page} / ${totalPages}`;
     $("btn-prev-page").disabled = STATE.page <= 1;
     $("btn-next-page").disabled = STATE.page >= totalPages;

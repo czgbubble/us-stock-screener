@@ -1775,3 +1775,23 @@ th.sortable:not(.active-sort) .sort-icon::after {
 .fav-ticker-link:hover {
   text-decoration: underline;
 }
+
+/* Version Badge */
+.brand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.version-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}

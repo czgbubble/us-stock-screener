@@ -3,31 +3,35 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>美股股东回报筛选器 · 净利润率 &amp; 股息+净回购注销</title>
-  <meta name="description" content="全美股股票筛选器：基于 SEC EDGAR 官方财报与市场数据，筛选净利润率与综合股东回报率（现金股息率 + 扣除增发稀释后的净回购注销率）。" />
+  <title>美股 / 日股股东回报筛选器 · 净利润率 &amp; 股息+净回购注销</title>
+  <meta name="description" content="全美股与全日股股票筛选器：筛选净利润率与综合股东回报率（现金股息率 + 扣除增发稀释后的净回购注销率），支持近1/3/5年连续达标。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=1.4.3" />
+  <link rel="stylesheet" href="./styles.css?v=1.5.0" />
 </head>
 <body>
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">US</div>
+        <div class="brand-mark" id="brand-mark" aria-hidden="true">US</div>
         <div>
           <div class="brand-title-row">
-            <h1 class="brand-title">美股股东回报筛选器</h1>
-            <span class="version-badge mono" id="app-version" title="当前前端版本">v1.4.3</span>
+            <h1 class="brand-title" id="brand-title">美股股东回报筛选器</h1>
+            <span class="version-badge mono" id="app-version" title="当前前端版本">v1.5.0</span>
           </div>
-          <p class="brand-sub">全美股 · 净利润率 &amp; 现金分红 + 净回购注销（扣除增发稀释）</p>
+          <p class="brand-sub" id="brand-sub">全美股 · 净利润率 &amp; 现金分红 + 净回购注销（扣除增发稀释）</p>
+        </div>
+        <div class="segmented market-switcher" role="radiogroup" aria-label="切换市场">
+          <button type="button" class="seg-btn market-btn active" data-market="us" aria-pressed="true">美股 US</button>
+          <button type="button" class="seg-btn market-btn" data-market="jp" aria-pressed="false">日股 JP</button>
         </div>
       </div>
 
       <div class="topbar-actions">
         <div class="freshness" id="freshness-badge" title="数据更新时间与覆盖范围">
           <span class="freshness-dot"></span>
-          <span id="freshness-text">正在加载全美股数据...</span>
+          <span id="freshness-text">正在加载数据...</span>
         </div>
         <button type="button" class="btn btn-ghost" id="btn-exclusions">
           <span class="sync-dot" id="topbar-sync-dot" title="云同步状态"></span>
@@ -509,6 +513,6 @@
     <button type="button" class="toast-undo" id="btn-toast-undo">撤销</button>
   </div>
 
-  <script src="./app.js?v=1.4.3"></script>
+  <script src="./app.js?v=1.5.0"></script>
 </body>
 </html>

@@ -12,7 +12,44 @@
 
   const HEART_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>`;
 
+  const MARKET_CONFIG = {
+    us: {
+      code: "US",
+      label: "美股",
+      dataUrl: "./data/stocks.json",
+      currency: "USD",
+      title: "美股股东回报筛选器",
+      sub: "全美股 · 净利润率 & 现金分红 + 净回购注销（扣除增发稀释）",
+      searchPlaceholder: "全局搜索任意美股代码或公司名 (如 AAPL, NVDA, Visa)...",
+      mcapOptions: [
+        { val: "0", label: "全部市值" },
+        { val: "1000000000", label: "市值 > $1B" },
+        { val: "10000000000", label: "市值 > $10B" },
+        { val: "50000000000", label: "市值 > $50B" },
+        { val: "100000000000", label: "市值 > $100B" },
+      ],
+    },
+    jp: {
+      code: "JP",
+      label: "日股",
+      dataUrl: "./data/stocks_jp.json",
+      currency: "JPY",
+      title: "日股股东回报筛选器",
+      sub: "全日股 (TSE) · 净利润率 & 现金分红 + 净回购注销（扣除增发稀释）",
+      searchPlaceholder: "全局搜索任意日股代码或公司名 (如 7203, 8058, Toyota)...",
+      mcapOptions: [
+        { val: "0", label: "全部市值" },
+        { val: "100000000000", label: "市值 > ¥100B (千亿日元)" },
+        { val: "500000000000", label: "市值 > ¥500B" },
+        { val: "1000000000000", label: "市值 > ¥1T (万亿日元)" },
+        { val: "5000000000000", label: "市值 > ¥5T" },
+      ],
+    },
+  };
+
   const STATE = {
+    market: "us", // "us" | "jp"
+    marketCache: {},
     allStocks: [],
     filtered: [],
     excludedInCurrentFilter: 0,
@@ -67,15 +104,20 @@
 
   const $ = (id) => document.getElementById(id);
 
+  function getMarketCfg() {
+    return MARKET_CONFIG[STATE.market] || MARKET_CONFIG.us;
+  }
+
   // =========================================================================
   // Format Helpers
   // =========================================================================
 
-  function fmtMoney(val, currency = "USD") {
+  function fmtMoney(val, currency) {
     if (val === null || val === undefined || Number.isNaN(val)) return "—";
+    const cur = currency || getMarketCfg().currency;
     const sign = val < 0 ? "-" : "";
     const abs = Math.abs(val);
-    const prefix = currency === "USD" ? "$" : `${currency} `;
+    const prefix = cur === "USD" ? "$" : cur === "JPY" ? "¥" : `${cur} `;
     if (abs >= 1e12) return `${sign}${prefix}${(abs / 1e12).toFixed(2)}T`;
     if (abs >= 1e9) return `${sign}${prefix}${(abs / 1e9).toFixed(2)}B`;
     if (abs >= 1e6) return `${sign}${prefix}${(abs / 1e6).toFixed(1)}M`;
@@ -93,8 +135,12 @@
     return `${sign}${Math.round(abs).toLocaleString()} 股`;
   }
 
-  function fmtPrice(val) {
+  function fmtPrice(val, currency) {
     if (val === null || val === undefined || Number.isNaN(val)) return "—";
+    const cur = currency || getMarketCfg().currency;
+    if (cur === "JPY") {
+      return `¥${Math.round(val).toLocaleString()}`;
+    }
     return `$${val.toFixed(2)}`;
   }
 
@@ -120,10 +166,7 @@
   }
 
   function normTicker(t) {
-    return String(t || "")
-      .trim()
-      .toUpperCase()
-      .replace(/[./]/g, "-");
+    return String(t || "").trim().toUpperCase();
   }
 
   // =========================================================================
@@ -941,12 +984,12 @@
           filtered.push(stock);
         }
       }
-      // Prioritize exact ticker match -> ticker prefix match -> Market Cap descending
+      // Prioritize exact ticker match (including 7203 -> 7203.T) -> ticker prefix match -> Market Cap descending
       filtered.sort((a, b) => {
         const at = a.t.toLowerCase();
         const bt = b.t.toLowerCase();
-        const aExact = at === q ? 2 : at.startsWith(q) ? 1 : 0;
-        const bExact = bt === q ? 2 : bt.startsWith(q) ? 1 : 0;
+        const aExact = at === q || at === `${q}.t` ? 2 : at.startsWith(q) ? 1 : 0;
+        const bExact = bt === q || bt === `${q}.t` ? 2 : bt.startsWith(q) ? 1 : 0;
         if (aExact !== bExact) return bExact - aExact;
         return (b.mc || 0) - (a.mc || 0);
       });
@@ -1166,11 +1209,19 @@
           ? `净缩减 ${fmtShares(shDiff)}`
           : `净增发 ${fmtShares(Math.abs(shDiff))}`;
 
-    const secUrl = stock.cik
-      ? `https://www.sec.gov/edgar/browse/?CIK=${encodeURIComponent(stock.cik)}`
-      : `https://www.sec.gov/edgar/searchedgar/companysearch`;
+    const isJP = STATE.market === "jp" || stock.t.endsWith(".T");
+    const jpCode = stock.t.replace(/\.T$/i, "");
     const yfUrl = `https://finance.yahoo.com/quote/${encodeURIComponent(stock.t)}`;
-    const tvUrl = `https://www.tradingview.com/symbols/${encodeURIComponent(stock.t)}/`;
+    const tvUrl = isJP
+      ? `https://www.tradingview.com/symbols/TSE-${encodeURIComponent(jpCode)}/`
+      : `https://www.tradingview.com/symbols/${encodeURIComponent(stock.t)}/`;
+    const primaryFilingLink = isJP
+      ? `<a class="ext-link" href="https://kabutan.jp/stock/?code=${encodeURIComponent(jpCode)}" target="_blank" rel="noopener noreferrer">株探 Kabutan ↗</a>`
+      : `<a class="ext-link" href="${
+          stock.cik
+            ? `https://www.sec.gov/edgar/browse/?CIK=${encodeURIComponent(stock.cik)}`
+            : `https://www.sec.gov/edgar/searchedgar/companysearch`
+        }" target="_blank" rel="noopener noreferrer">SEC EDGAR 财报 ↗</a>`;
 
     $("drawer-body").innerHTML = `
       <div class="drawer-action-bar">
@@ -1307,7 +1358,7 @@
       <div class="drawer-section">
         <h3>原始财报与行情核验</h3>
         <div class="external-links">
-          <a class="ext-link" href="${secUrl}" target="_blank" rel="noopener noreferrer">SEC EDGAR 财报 ↗</a>
+          ${primaryFilingLink}
           <a class="ext-link" href="${yfUrl}" target="_blank" rel="noopener noreferrer">Yahoo Finance ↗</a>
           <a class="ext-link" href="${tvUrl}" target="_blank" rel="noopener noreferrer">TradingView ↗</a>
         </div>
@@ -1855,8 +1906,112 @@
       }
     });
 
+    // Market switcher buttons (US / JP)
+    document.querySelectorAll(".market-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const m = btn.dataset.market;
+        if (m && m !== STATE.market) {
+          switchMarket(m);
+        }
+      });
+    });
+
     // CSV export
     $("btn-export-csv").addEventListener("click", exportCsv);
+  }
+
+  function updateMarketChrome() {
+    const cfg = getMarketCfg();
+    const mark = $("brand-mark");
+    mark.textContent = cfg.code;
+    mark.classList.toggle("jp", STATE.market === "jp");
+    $("brand-title").textContent = cfg.title;
+    $("brand-sub").textContent = cfg.sub;
+    $("input-search").placeholder = cfg.searchPlaceholder;
+
+    document.querySelectorAll(".market-btn").forEach((btn) => {
+      const active = btn.dataset.market === STATE.market;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+
+    const mcapSel = $("select-mcap");
+    mcapSel.innerHTML = cfg.mcapOptions
+      .map((o) => `<option value="${o.val}">${escHtml(o.label)}</option>`)
+      .join("");
+    mcapSel.value = "0";
+    STATE.minMarketCap = 0;
+  }
+
+  async function loadMarket(market) {
+    STATE.market = MARKET_CONFIG[market] ? market : "us";
+    const cfg = getMarketCfg();
+    updateMarketChrome();
+    closeDrawer();
+
+    STATE.sector = "";
+    STATE.page = 1;
+
+    if (STATE.marketCache[STATE.market]) {
+      const cached = STATE.marketCache[STATE.market];
+      STATE.meta = cached.meta;
+      STATE.allStocks = cached.stocks;
+      renderFreshness();
+      populateSectors();
+      applyFiltersAndSort();
+      return;
+    }
+
+    $("freshness-text").textContent = `正在加载全${cfg.label}数据...`;
+    $("table-body").innerHTML = `<tr><td colspan="10" class="table-state">正在加载全${cfg.label}财报数据...</td></tr>`;
+
+    try {
+      const resp = await fetch(cfg.dataUrl, { cache: "no-cache" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const payload = await resp.json();
+      const meta = payload.meta || {};
+      const stocks = Array.isArray(payload.stocks) ? payload.stocks : [];
+      STATE.marketCache[STATE.market] = { meta, stocks };
+      STATE.meta = meta;
+      STATE.allStocks = stocks;
+
+      renderFreshness();
+      populateSectors();
+      applyFiltersAndSort();
+    } catch (err) {
+      $("freshness-text").textContent = `${cfg.label}数据加载失败`;
+      $("table-body").innerHTML = `
+        <tr>
+          <td colspan="10" class="table-state">
+            无法加载 <code>${escHtml(cfg.dataUrl)}</code>（${escHtml(err.message)}）。请确认 GitHub Actions 数据更新任务已完成。
+          </td>
+        </tr>`;
+    }
+  }
+
+  function renderFreshness() {
+    const cfg = getMarketCfg();
+    const updatedStr = STATE.meta && STATE.meta.updated_at
+      ? new Date(STATE.meta.updated_at).toLocaleString("zh-CN", {
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : "未知";
+    $("freshness-text").textContent = `已扫描 ${STATE.allStocks.length.toLocaleString()} 只${cfg.label} · 更新于 ${updatedStr}`;
+  }
+
+  function switchMarket(market) {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("market", market);
+      window.history.replaceState({}, "", url.toString());
+    } catch {
+      // Ignore history API errors
+    }
+    loadMarket(market);
   }
 
   async function loadRepoExclusions() {
@@ -1884,35 +2039,9 @@
       setSyncStatus("idle");
     }
 
-    try {
-      const resp = await fetch("./data/stocks.json", { cache: "no-cache" });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const payload = await resp.json();
-      STATE.meta = payload.meta || {};
-      STATE.allStocks = Array.isArray(payload.stocks) ? payload.stocks : [];
-
-      const updatedStr = STATE.meta.updated_at
-        ? new Date(STATE.meta.updated_at).toLocaleString("zh-CN", {
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit",
-          })
-        : "未知";
-      $("freshness-text").textContent = `已扫描 ${STATE.allStocks.length.toLocaleString()} 只美股 · 更新于 ${updatedStr}`;
-
-      populateSectors();
-      applyFiltersAndSort();
-    } catch (err) {
-      $("freshness-text").textContent = "数据加载失败";
-      $("table-body").innerHTML = `
-        <tr>
-          <td colspan="10" class="table-state">
-            无法加载 <code>docs/data/stocks.json</code>（${escHtml(err.message)}）。请确认 GitHub Actions 数据更新任务已完成。
-          </td>
-        </tr>`;
-    }
+    const params = new URLSearchParams(window.location.search);
+    const initialMarket = params.get("market") === "jp" ? "jp" : "us";
+    await loadMarket(initialMarket);
   }
 
   init();

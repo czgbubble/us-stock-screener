@@ -1937,3 +1937,23 @@ th.sortable:not(.active-sort) .sort-icon::after {
   gap: 4px;
   flex-shrink: 0;
 }
+
+/* Market Switcher (US / JP) */
+.market-switcher {
+  margin-left: 8px;
+}
+
+.market-btn {
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+.brand-mark.jp {
+  background: #b91c1c;
+}
+
+@media (max-width: 720px) {
+  .market-switcher {
+    margin-left: 0;
+  }
+}

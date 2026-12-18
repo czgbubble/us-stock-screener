@@ -26,7 +26,6 @@
     favoritesOnly: false,
     applyExclusions: true,
     useRepoExclusions: true,
-    noDilutionOnly: false,
     sortKey: "mc",
     sortDir: "desc",
     page: 1,
@@ -867,9 +866,6 @@
       if (STATE.minMarketCap > 0 && (stock.mc || 0) < STATE.minMarketCap) {
         continue;
       }
-      if (STATE.noDilutionOnly && STATE.mode !== "dy") {
-        if (activeBY === null || activeBY === undefined || activeBY < 0) continue;
-      }
       if (q) {
         const hay = `${stock.t} ${stock.n} ${stock.i || ""}`.toLowerCase();
         if (!hay.includes(q)) continue;
@@ -1419,12 +1415,6 @@
       applyFiltersAndSort();
     });
 
-    $("chk-no-dilution").addEventListener("change", (e) => {
-      STATE.noDilutionOnly = e.target.checked;
-      STATE.page = 1;
-      applyFiltersAndSort();
-    });
-
     $("btn-reset").addEventListener("click", () => {
       STATE.minNetMargin = 10;
       STATE.minTotalYield = 3;
@@ -1433,7 +1423,6 @@
       STATE.minMarketCap = 0;
       STATE.favoritesOnly = false;
       STATE.applyExclusions = true;
-      STATE.noDilutionOnly = false;
       STATE.page = 1;
 
       $("input-net-margin").value = "10";
@@ -1445,7 +1434,6 @@
       $("select-mcap").value = "0";
       syncFavoritesOnlyUI();
       $("chk-apply-exclusions").checked = true;
-      $("chk-no-dilution").checked = false;
 
       document.querySelector('.seg-btn[data-mode="sry"]').click();
     });

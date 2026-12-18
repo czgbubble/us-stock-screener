@@ -1957,3 +1957,7 @@ th.sortable:not(.active-sort) .sort-icon::after {
     margin-left: 0;
   }
 }
+
+.brand-mark.hk {
+  background: #0f766e;
+}

@@ -45,10 +45,26 @@
         { val: "5000000000000", label: "市值 > ¥5T" },
       ],
     },
+    hk: {
+      code: "HK",
+      label: "港股",
+      dataUrl: "./data/stocks_hk.json",
+      currency: "HKD",
+      title: "港股股东回报筛选器",
+      sub: "全港股 (HKEX) · 净利润率 & 现金分红 + 净回购注销（扣除增发稀释）",
+      searchPlaceholder: "全局搜索任意港股代码或公司名 (如 700, 0700, 9988, Tencent)...",
+      mcapOptions: [
+        { val: "0", label: "全部市值" },
+        { val: "10000000000", label: "市值 > HK$10B (百亿港元)" },
+        { val: "50000000000", label: "市值 > HK$50B" },
+        { val: "100000000000", label: "市值 > HK$100B (千亿港元)" },
+        { val: "500000000000", label: "市值 > HK$500B" },
+      ],
+    },
   };
 
   const STATE = {
-    market: "us", // "us" | "jp"
+    market: "us", // "us" | "jp" | "hk"
     marketCache: {},
     allStocks: [],
     filtered: [],
@@ -117,7 +133,7 @@
     const cur = currency || getMarketCfg().currency;
     const sign = val < 0 ? "-" : "";
     const abs = Math.abs(val);
-    const prefix = cur === "USD" ? "$" : cur === "JPY" ? "¥" : `${cur} `;
+    const prefix = cur === "USD" ? "$" : cur === "JPY" ? "¥" : cur === "HKD" ? "HK$" : `${cur} `;
     if (abs >= 1e12) return `${sign}${prefix}${(abs / 1e12).toFixed(2)}T`;
     if (abs >= 1e9) return `${sign}${prefix}${(abs / 1e9).toFixed(2)}B`;
     if (abs >= 1e6) return `${sign}${prefix}${(abs / 1e6).toFixed(1)}M`;
@@ -140,6 +156,9 @@
     const cur = currency || getMarketCfg().currency;
     if (cur === "JPY") {
       return `¥${Math.round(val).toLocaleString()}`;
+    }
+    if (cur === "HKD") {
+      return `HK$${val.toFixed(2)}`;
     }
     return `$${val.toFixed(2)}`;
   }
@@ -984,12 +1003,15 @@
           filtered.push(stock);
         }
       }
-      // Prioritize exact ticker match (including 7203 -> 7203.T) -> ticker prefix match -> Market Cap descending
+      // Prioritize exact ticker match (7203 -> 7203.T, 700 -> 0700.HK) -> prefix match -> Market Cap descending
+      const qDigits = /^\d{1,5}$/.test(q) ? q.padStart(4, "0") : "";
       filtered.sort((a, b) => {
         const at = a.t.toLowerCase();
         const bt = b.t.toLowerCase();
-        const aExact = at === q || at === `${q}.t` ? 2 : at.startsWith(q) ? 1 : 0;
-        const bExact = bt === q || bt === `${q}.t` ? 2 : bt.startsWith(q) ? 1 : 0;
+        const isExact = (t) =>
+          t === q || t === `${q}.t` || t === `${q}.hk` || (qDigits && t === `${qDigits}.hk`);
+        const aExact = isExact(at) ? 2 : at.startsWith(q) || (qDigits && at.startsWith(qDigits)) ? 1 : 0;
+        const bExact = isExact(bt) ? 2 : bt.startsWith(q) || (qDigits && bt.startsWith(qDigits)) ? 1 : 0;
         if (aExact !== bExact) return bExact - aExact;
         return (b.mc || 0) - (a.mc || 0);
       });
@@ -1210,18 +1232,26 @@
           : `净增发 ${fmtShares(Math.abs(shDiff))}`;
 
     const isJP = STATE.market === "jp" || stock.t.endsWith(".T");
+    const isHK = STATE.market === "hk" || stock.t.endsWith(".HK");
     const jpCode = stock.t.replace(/\.T$/i, "");
+    const hkCodeRaw = stock.t.replace(/\.HK$/i, "");
+    const hkCodeInt = String(parseInt(hkCodeRaw, 10) || hkCodeRaw);
+    const hkCode5 = hkCodeRaw.padStart(5, "0");
     const yfUrl = `https://finance.yahoo.com/quote/${encodeURIComponent(stock.t)}`;
     const tvUrl = isJP
       ? `https://www.tradingview.com/symbols/TSE-${encodeURIComponent(jpCode)}/`
-      : `https://www.tradingview.com/symbols/${encodeURIComponent(stock.t)}/`;
+      : isHK
+        ? `https://www.tradingview.com/symbols/HKEX-${encodeURIComponent(hkCodeInt)}/`
+        : `https://www.tradingview.com/symbols/${encodeURIComponent(stock.t)}/`;
     const primaryFilingLink = isJP
       ? `<a class="ext-link" href="https://kabutan.jp/stock/?code=${encodeURIComponent(jpCode)}" target="_blank" rel="noopener noreferrer">株探 Kabutan ↗</a>`
-      : `<a class="ext-link" href="${
-          stock.cik
-            ? `https://www.sec.gov/edgar/browse/?CIK=${encodeURIComponent(stock.cik)}`
-            : `https://www.sec.gov/edgar/searchedgar/companysearch`
-        }" target="_blank" rel="noopener noreferrer">SEC EDGAR 财报 ↗</a>`;
+      : isHK
+        ? `<a class="ext-link" href="http://www.aastocks.com/tc/stocks/quote/detail-quote.aspx?symbol=${encodeURIComponent(hkCode5)}" target="_blank" rel="noopener noreferrer">阿思達克 AASTOCKS ↗</a>`
+        : `<a class="ext-link" href="${
+            stock.cik
+              ? `https://www.sec.gov/edgar/browse/?CIK=${encodeURIComponent(stock.cik)}`
+              : `https://www.sec.gov/edgar/searchedgar/companysearch`
+          }" target="_blank" rel="noopener noreferrer">SEC EDGAR 财报 ↗</a>`;
 
     $("drawer-body").innerHTML = `
       <div class="drawer-action-bar">
@@ -1925,6 +1955,7 @@
     const mark = $("brand-mark");
     mark.textContent = cfg.code;
     mark.classList.toggle("jp", STATE.market === "jp");
+    mark.classList.toggle("hk", STATE.market === "hk");
     $("brand-title").textContent = cfg.title;
     $("brand-sub").textContent = cfg.sub;
     $("input-search").placeholder = cfg.searchPlaceholder;
@@ -2040,7 +2071,8 @@
     }
 
     const params = new URLSearchParams(window.location.search);
-    const initialMarket = params.get("market") === "jp" ? "jp" : "us";
+    const reqMarket = (params.get("market") || "").toLowerCase();
+    const initialMarket = MARKET_CONFIG[reqMarket] ? reqMarket : "us";
     await loadMarket(initialMarket);
   }
 

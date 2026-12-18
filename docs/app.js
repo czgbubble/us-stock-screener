@@ -810,13 +810,11 @@
 
   function getActiveBuyback(stock) {
     if (STATE.mode === "sry") return stock.sry;
-    if (STATE.mode === "cfby") return stock.cfby;
     return 0;
   }
 
   function getActiveTotalYield(stock) {
     if (STATE.mode === "sry") return stock.ty;
-    if (STATE.mode === "cfby") return stock.ty_cf;
     return stock.dy;
   }
 
@@ -1154,32 +1152,6 @@
       </div>
 
       <div class="drawer-section">
-        <h3>现金流净回购对照</h3>
-        <div class="kv-list">
-          <div class="kv-row">
-            <span class="kv-key">股票回购现金支出</span>
-            <span class="kv-val">${fmtMoney(stock.rep)}</span>
-          </div>
-          <div class="kv-row">
-            <span class="kv-key">增发 / 期权行权融资流入</span>
-            <span class="kv-val">${fmtMoney(stock.iss)}</span>
-          </div>
-          <div class="kv-row">
-            <span class="kv-key">净回购现金流</span>
-            <span class="kv-val">${fmtMoney(cfNet)}</span>
-          </div>
-          <div class="kv-row">
-            <span class="kv-key">现金流净回购率</span>
-            <span class="kv-val ${stock.cfby > 0 ? "val-pos" : stock.cfby < 0 ? "val-neg" : ""}">${fmtPct(stock.cfby, true)}</span>
-          </div>
-          <div class="kv-row">
-            <span class="kv-key">综合股息率 (现金流口径)</span>
-            <span class="kv-val">${fmtPct(stock.ty_cf)}</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="drawer-section">
         <h3>原始财报与行情核验</h3>
         <div class="external-links">
           <a class="ext-link" href="${secUrl}" target="_blank" rel="noopener noreferrer">SEC EDGAR 财报 ↗</a>
@@ -1358,9 +1330,6 @@
         if (STATE.mode === "sry") {
           formulaHint.textContent = "现金股息 + 股本净缩减";
           thLabel.textContent = "净回购注销率";
-        } else if (STATE.mode === "cfby") {
-          formulaHint.textContent = "现金股息 + 现金流净回购";
-          thLabel.textContent = "现金流净回购率";
         } else {
           formulaHint.textContent = "仅统计现金股息";
           thLabel.textContent = "回购率 (已隐藏)";

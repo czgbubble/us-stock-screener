@@ -1795,3 +1795,27 @@ th.sortable:not(.active-sort) .sort-icon::after {
   font-weight: 600;
   line-height: 1.4;
 }
+
+/* Quick Exclude Reason Modal */
+.modal-compact {
+  width: min(460px, 100%);
+}
+
+.reason-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reason-chips .chip {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  height: 28px;
+}
+
+.reason-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}

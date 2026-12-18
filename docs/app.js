@@ -46,6 +46,7 @@
     syncDebounceTimer: null,
     // UI state
     activeDrawerTicker: null,
+    pendingExcludeTicker: null,
     lastUndoAction: null,
     toastTimer: null,
   };
@@ -1201,7 +1202,7 @@
       if (isTickerExcluded(stock.t)) {
         restoreTicker(stock.t, true);
       } else {
-        excludeTicker(stock.t, "", true);
+        openExcludeReasonModal(stock.t);
       }
     });
 
@@ -1209,6 +1210,25 @@
     const drawer = $("detail-drawer");
     drawer.setAttribute("aria-hidden", "false");
     requestAnimationFrame(() => drawer.classList.add("open"));
+  }
+
+  function openExcludeReasonModal(ticker) {
+    const tk = normTicker(ticker);
+    const stock = STATE.allStocks.find((s) => s.t === tk);
+    STATE.pendingExcludeTicker = tk;
+    $("exclude-reason-title").textContent = `排除 ${tk}`;
+    $("exclude-reason-subtitle").textContent = stock
+      ? `${stock.n} · 净利率 ${fmtPct(stock.nm)} · 综合股息 ${fmtPct(getActiveTotalYield(stock))}`
+      : tk;
+    const input = $("input-quick-exclude-reason");
+    input.value = "";
+    $("exclude-reason-modal-backdrop").hidden = false;
+    requestAnimationFrame(() => input.focus());
+  }
+
+  function closeExcludeReasonModal() {
+    STATE.pendingExcludeTicker = null;
+    $("exclude-reason-modal-backdrop").hidden = true;
   }
 
   function closeDrawer() {
@@ -1476,7 +1496,7 @@
         if (isTickerExcluded(tk)) {
           restoreTicker(tk, true);
         } else {
-          excludeTicker(tk, "", true);
+          openExcludeReasonModal(tk);
         }
         return;
       }
@@ -1675,9 +1695,43 @@
       STATE.lastUndoAction = null;
     });
 
+    // Quick Exclude Reason Modal
+    const confirmQuickExclude = () => {
+      const tk = STATE.pendingExcludeTicker;
+      if (!tk) return;
+      const reason = $("input-quick-exclude-reason").value.trim();
+      closeExcludeReasonModal();
+      excludeTicker(tk, reason, true);
+    };
+    $("btn-confirm-quick-exclude").addEventListener("click", confirmQuickExclude);
+    $("btn-cancel-quick-exclude").addEventListener("click", closeExcludeReasonModal);
+    $("btn-close-reason-modal").addEventListener("click", closeExcludeReasonModal);
+    $("exclude-reason-modal-backdrop").addEventListener("click", (e) => {
+      if (e.target === $("exclude-reason-modal-backdrop")) closeExcludeReasonModal();
+    });
+    $("input-quick-exclude-reason").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") confirmQuickExclude();
+    });
+    $("reason-chips").addEventListener("click", (e) => {
+      const chip = e.target.closest(".chip[data-reason]");
+      if (!chip) return;
+      const input = $("input-quick-exclude-reason");
+      const val = chip.dataset.reason;
+      if (!input.value.trim()) {
+        input.value = val;
+      } else if (!input.value.includes(val)) {
+        input.value = `${input.value.trim()}；${val}`;
+      }
+      input.focus();
+    });
+
     // Escape key closes drawer & modals
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
+        if (!$("exclude-reason-modal-backdrop").hidden) {
+          closeExcludeReasonModal();
+          return;
+        }
         closeDrawer();
         $("modal-backdrop").hidden = true;
         $("exclude-modal-backdrop").hidden = true;

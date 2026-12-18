@@ -17,7 +17,8 @@
     filtered: [],
     excludedInCurrentFilter: 0,
     meta: null,
-    mode: "sry", // "sry" | "cfby" | "dy"
+    mode: "sry", // "sry" | "dy"
+    consecutiveYears: 3, // 1 | 3 | 5 (default: 3)
     minNetMargin: 10,
     minTotalYield: 3,
     search: "",
@@ -815,6 +816,78 @@
     return stock.dy;
   }
 
+  function getPeriodTotalYield(period) {
+    if (STATE.mode === "sry") return period.ty;
+    return period.dy;
+  }
+
+  function getPeriodsForWindow(stock, years) {
+    const currentSnap = {
+      y: "TTM",
+      nm: stock.nm,
+      dy: stock.dy,
+      sry: stock.sry,
+      ty: stock.ty,
+    };
+    if (years <= 1) return [currentSnap];
+    const hist = Array.isArray(stock.hist) ? stock.hist : [];
+    if (hist.length >= years) {
+      return hist.slice(0, years);
+    }
+    // For 5Y when annual statement feed provides 4 fiscal years, combine current TTM + 4 annual FYs
+    if (years === 5 && hist.length === 4) {
+      return [currentSnap, ...hist];
+    }
+    return hist;
+  }
+
+  function periodPasses(p, minNM, minTY) {
+    const ty = getPeriodTotalYield(p);
+    if (minNM !== null && (p.nm === null || p.nm === undefined || p.nm <= minNM)) {
+      return false;
+    }
+    if (minTY !== null && (ty === null || ty === undefined || ty <= minTY)) {
+      return false;
+    }
+    return true;
+  }
+
+  function passesConsecutiveYears(stock, years, minNM, minTY) {
+    if (years <= 1) {
+      return periodPasses(
+        { nm: stock.nm, dy: stock.dy, ty: stock.ty },
+        minNM,
+        minTY
+      );
+    }
+    const periods = getPeriodsForWindow(stock, years);
+    if (periods.length < years) return false;
+    return periods.every((p) => periodPasses(p, minNM, minTY));
+  }
+
+  function buildStreakCell(stock) {
+    const years = STATE.consecutiveYears;
+    const minNM = STATE.minNetMargin;
+    const minTY = STATE.minTotalYield;
+    const periods = getPeriodsForWindow(stock, Math.max(years, 3));
+    if (!periods.length) return `<span class="val-muted">—</span>`;
+    const display = periods.slice(0, years === 5 ? 5 : Math.min(periods.length, years === 1 ? 3 : years));
+    const passCount = display.filter((p) => periodPasses(p, minNM, minTY)).length;
+    const tip = display
+      .map((p) => `${p.y}: 净利率 ${fmtPct(p.nm)}, 综合股息 ${fmtPct(getPeriodTotalYield(p))}`)
+      .join(" | ");
+    const dots = display
+      .slice()
+      .reverse()
+      .map((p) => `<i class="streak-dot ${periodPasses(p, minNM, minTY) ? "pass" : "fail"}"></i>`)
+      .join("");
+    return `
+      <div class="streak-cell" title="${escHtml(tip)}">
+        <span class="streak-dots">${dots}</span>
+        <span class="streak-label">${passCount}/${display.length}年</span>
+      </div>`;
+  }
+
   function populateSectors() {
     const counts = new Map();
     for (const s of STATE.allStocks) {
@@ -836,6 +909,7 @@
     const q = STATE.search.trim().toLowerCase();
     const minNM = STATE.minNetMargin;
     const minTY = STATE.minTotalYield;
+    const years = STATE.consecutiveYears;
     const effExcluded = STATE.applyExclusions ? getEffectiveExcludedMap() : null;
 
     const filtered = [];
@@ -846,13 +920,7 @@
         continue;
       }
 
-      const activeTY = getActiveTotalYield(stock);
-      const activeBY = getActiveBuyback(stock);
-
-      if (minNM !== null && (stock.nm === null || stock.nm === undefined || stock.nm <= minNM)) {
-        continue;
-      }
-      if (minTY !== null && (activeTY === null || activeTY === undefined || activeTY <= minTY)) {
+      if (!passesConsecutiveYears(stock, years, minNM, minTY)) {
         continue;
       }
       if (STATE.sector && (stock.s || "Other") !== STATE.sector) {
@@ -997,7 +1065,7 @@
           </td>
           <td class="num ${dyClass}">${fmtPct(s.dy)}</td>
           <td class="num ${byClass}">${STATE.mode === "dy" ? "—" : fmtPct(by, true)}</td>
-          <td class="period-cell">${escHtml(s.per || "—")}</td>
+          <td class="period-cell">${buildStreakCell(s)}</td>
           <td class="action-cell">
             <div class="row-actions">
               <button
@@ -1147,6 +1215,43 @@
           注：稀释股本取自经审计且已拆股复权的 GAAP 利润表，已扣除所有增发及股权激励（SBC）带来的股本稀释。
         </p>
       </div>
+
+      ${
+        Array.isArray(stock.hist) && stock.hist.length
+          ? `
+      <div class="drawer-section">
+        <h3>历年达标明细（近 1 / 3 / 5 年）</h3>
+        <table class="hist-table">
+          <thead>
+            <tr>
+              <th>年份</th>
+              <th>净利润率</th>
+              <th>现金股息</th>
+              <th>净注销率</th>
+              <th>综合股息</th>
+              <th>达标</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${stock.hist
+              .map((h) => {
+                const ok = periodPasses(h, STATE.minNetMargin, STATE.minTotalYield);
+                return `
+                  <tr>
+                    <td>${escHtml(h.y)}</td>
+                    <td>${fmtPct(h.nm)}</td>
+                    <td>${fmtPct(h.dy)}</td>
+                    <td class="${h.sry > 0 ? "val-pos" : h.sry < 0 ? "val-neg" : ""}">${fmtPct(h.sry, true)}</td>
+                    <td>${fmtPct(getPeriodTotalYield(h))}</td>
+                    <td class="${ok ? "hist-pass" : "hist-fail"}">${ok ? "✓" : "✕"}</td>
+                  </tr>`;
+              })
+              .join("")}
+          </tbody>
+        </table>
+      </div>`
+          : ""
+      }
 
       <div class="drawer-section">
         <h3>原始财报与行情核验</h3>
@@ -1308,10 +1413,25 @@
       });
     });
 
-    // Buyback mode segmented buttons
-    document.querySelectorAll(".seg-btn").forEach((btn) => {
+    // Consecutive years segmented buttons (1Y / 3Y / 5Y)
+    document.querySelectorAll(".year-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        document.querySelectorAll(".seg-btn").forEach((b) => {
+        document.querySelectorAll(".year-btn").forEach((b) => {
+          b.classList.remove("active");
+          b.setAttribute("aria-pressed", "false");
+        });
+        btn.classList.add("active");
+        btn.setAttribute("aria-pressed", "true");
+        STATE.consecutiveYears = Number(btn.dataset.years) || 3;
+        STATE.page = 1;
+        applyFiltersAndSort();
+      });
+    });
+
+    // Buyback mode segmented buttons
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".mode-btn").forEach((b) => {
           b.classList.remove("active");
           b.setAttribute("aria-pressed", "false");
         });
@@ -1373,6 +1493,7 @@
     $("btn-reset").addEventListener("click", () => {
       STATE.minNetMargin = 10;
       STATE.minTotalYield = 3;
+      STATE.consecutiveYears = 3;
       STATE.search = "";
       STATE.sector = "";
       STATE.minMarketCap = 0;
@@ -1390,7 +1511,8 @@
       syncFavoritesOnlyUI();
       $("chk-apply-exclusions").checked = true;
 
-      document.querySelector('.seg-btn[data-mode="sry"]').click();
+      document.querySelector('.year-btn[data-years="3"]').click();
+      document.querySelector('.mode-btn[data-mode="sry"]').click();
     });
 
     // Table sorting

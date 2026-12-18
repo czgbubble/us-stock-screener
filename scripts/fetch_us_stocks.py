@@ -1,24 +1,19 @@
 #!/usr/bin/env python3
 """
-US Stock Screener Data Pipeline
--------------------------------
+US Stock Screener Data Pipeline (Multi-Year Historical Support)
+---------------------------------------------------------------
 Fetches the full US-listed common stock universe (NYSE / NASDAQ / AMEX, ~4,700+ stocks)
-and computes:
-  1. Net Profit Margin (TTM from TradingView Scanner, cross-checked with Yahoo GAAP financials)
-  2. Cash Dividend Yield (Cash Dividends Paid / Market Cap, or trailing dividend yield)
+and computes both current (TTM / latest FY) AND multi-year annual history (up to 5 years) for:
+  1. Net Profit Margin: Net Income / Total Revenue
+  2. Cash Dividend Yield: Annual Cash Dividends / Year-end Price (or Dividends Paid / Market Cap)
   3. Net Share Reduction Yield (Strict Buyback Retirement Yield):
-       (Prior-Year Diluted Average Shares - Latest Diluted Average Shares) / Prior-Year Diluted Average Shares
-     Computed from split-adjusted annual GAAP income statements (Yahoo Finance / SEC filings).
-     Automatically excludes un-retired/reissued shares and deducts all share issuances & SBC dilution.
-  4. Net Cash Buyback Yield (Cash Flow Statement):
-       (Repurchase of Capital Stock - Issuance of Capital Stock) / Market Cap
-  5. Total Shareholder Yield:
-       - Primary (Share Reduction mode): Cash Dividend Yield + Net Share Reduction Yield
-       - Secondary (Cash Flow mode):     Cash Dividend Yield + Net Cash Buyback Yield
+       (Prior-Year Diluted Shares - Current Diluted Shares) / Prior-Year Diluted Shares
+     Split-adjusted, automatically excluding un-retired/reissued shares and deducting all issuances/SBC.
+  4. Total Shareholder Yield: Cash Dividend Yield + Net Share Reduction Yield
 
 Data Sources (100% free, zero API keys):
-  - TradingView US Scanner API (Full US universe, Price, Market Cap, Sector, Industry, TTM Margin, Dividend Yield)
-  - Yahoo Finance via yfinance (Audited annual Diluted Average Shares, Cash Dividends Paid, Repurchases, Issuances)
+  - TradingView US Scanner API (Full NYSE/NASDAQ/AMEX universe, current Price, Market Cap, Sector, TTM Margin)
+  - Yahoo Finance via yfinance (Multi-year annual GAAP income statements, 6-year monthly prices/dividends & shares)
 """
 
 from __future__ import annotations
@@ -103,6 +98,20 @@ def parse_float(val: Any) -> Optional[float]:
         return None
 
 
+def parse_date_obj(val: Any) -> Optional[dt.date]:
+    if val is None:
+        return None
+    if isinstance(val, dt.datetime):
+        return val.date()
+    if isinstance(val, dt.date):
+        return val
+    s = str(val)[:10]
+    try:
+        return dt.date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
 def normalize_ticker(t: str) -> str:
     return t.strip().upper().replace("/", "-").replace(".", "-")
 
@@ -120,7 +129,7 @@ def is_common_stock_symbol(ticker: str, name: str) -> bool:
 
 
 def fetch_tradingview_universe() -> List[Dict[str, Any]]:
-    """Fetch full US exchange common stocks with fundamentals in one fast request."""
+    """Fetch full US exchange common stocks with TTM fundamentals in one fast request."""
     url = "https://scanner.tradingview.com/america/scan"
     columns = [
         "name",
@@ -227,14 +236,11 @@ def fetch_tradingview_universe() -> List[Dict[str, Any]]:
                 "sh_curr": None,
                 "sh_prev": None,
                 "sry": None,
-                "rep": 0,
-                "iss": 0,
-                "cfby": None,
                 "ty": round(dy_v, 2),
-                "ty_cf": round(dy_v, 2),
                 "per": "TTM",
                 "sh_per": "",
                 "cur": "USD",
+                "hist": [],
             }
         )
 
@@ -242,128 +248,180 @@ def fetch_tradingview_universe() -> List[Dict[str, Any]]:
     return stocks
 
 
-def _get_series_values(df: Any, candidates: List[str]) -> Tuple[Optional[List[Tuple[Any, float]]], Optional[str]]:
-    """Return sorted (newest first) list of (col_date, float_val) for the first matching row."""
+def _get_row_by_date(df: Any, candidates: List[str]) -> Dict[dt.date, float]:
+    """Return {date: float_val} for the first matching line item in a yfinance statement."""
+    out: Dict[dt.date, float] = {}
     if df is None or getattr(df, "empty", True):
-        return None, None
+        return out
     idx = df.index
     for name in candidates:
         if name in idx:
             row = df.loc[name]
-            vals: List[Tuple[Any, float]] = []
             for col in df.columns:
+                d = parse_date_obj(col)
                 v = parse_float(row[col])
-                if v is not None:
-                    vals.append((col, v))
-            if vals:
-                # Sort newest date first
-                vals.sort(key=lambda x: str(x[0]), reverse=True)
-                return vals, name
-    return None, None
+                if d is not None and v is not None:
+                    out[d] = v
+            if out:
+                return out
+    return out
+
+
+def _nearest_value(series_pts: List[Tuple[dt.date, float]], target: dt.date, max_days: int = 60) -> Optional[float]:
+    """Find value with date closest to target within max_days."""
+    best_val = None
+    best_diff = max_days + 1
+    for d, v in series_pts:
+        diff = abs((d - target).days)
+        if diff < best_diff:
+            best_diff = diff
+            best_val = v
+    return best_val
 
 
 def enrich_single_stock(stock: Dict[str, Any]) -> bool:
     """
-    Fetch audited annual GAAP Income Statement & Cash Flow Statement from Yahoo Finance
-    for a single stock to compute:
-      - Split-adjusted Diluted Average Shares YoY Net Reduction Yield (sry)
-      - Cash Flow Net Buyback Yield: (Repurchase - Issuance) / Market Cap (cfby)
-      - Cash Dividends Paid verification
+    Fetch multi-year annual GAAP income statement + 6-year monthly price/dividend history
+    + historical share counts from Yahoo Finance to compute:
+      - Current / latest FY Net Share Reduction Yield (sry) & Total Yield (ty)
+      - Multi-year annual history array `hist` (up to 5 fiscal years, newest first):
+          [{ "y": "2025", "nm": 32.24, "dy": 2.08, "sry": 3.39, "ty": 5.47 }, ...]
     """
     ticker = stock["t"]
     mcap = stock.get("mc") or 0
     try:
         tk = yf.Ticker(ticker)
         inc = tk.income_stmt
-        cf = tk.cashflow
+        hist_px = tk.history(period="7y", interval="1mo", auto_adjust=False, actions=True)
     except Exception:
         return False
 
-    updated = False
+    if inc is None or getattr(inc, "empty", True):
+        return False
 
-    # 1. Diluted Average Shares YoY (split-adjusted in Yahoo GAAP statements)
-    sh_vals, _ = _get_series_values(
-        inc,
-        ["Diluted Average Shares", "Basic Average Shares"],
-    )
-    if sh_vals and len(sh_vals) >= 2:
-        curr_date, sh_curr = sh_vals[0]
-        prev_date, sh_prev = sh_vals[1]
+    rev_map = _get_row_by_date(inc, ["Total Revenue", "Operating Revenue"])
+    ni_map = _get_row_by_date(inc, ["Net Income", "Net Income Common Stockholders"])
+    sh_map = _get_row_by_date(inc, ["Diluted Average Shares", "Basic Average Shares"])
+
+    # Build monthly price & dividend lookup from 7-year history (split-adjusted Close & Dividends)
+    px_pts: List[Tuple[dt.date, float]] = []
+    div_pts: List[Tuple[dt.date, float]] = []
+    if hist_px is not None and not getattr(hist_px, "empty", True):
+        for ts, row in hist_px.iterrows():
+            d = parse_date_obj(ts)
+            if d is None:
+                continue
+            c = parse_float(row.get("Close"))
+            if c is not None and c > 0:
+                px_pts.append((d, c))
+            dv = parse_float(row.get("Dividends"))
+            if dv is not None and dv > 0:
+                div_pts.append((d, dv))
+
+    # Fetch extended historical share counts (for oldest FY's YoY share reduction)
+    ext_sh_pts: List[Tuple[dt.date, float]] = []
+    try:
+        sh_full = tk.get_shares_full(start=(dt.date.today() - dt.timedelta(days=365 * 7)).isoformat())
+        if sh_full is not None and len(sh_full) > 0:
+            for ts, val in sh_full.items():
+                d = parse_date_obj(ts)
+                v = parse_float(val)
+                if d is not None and v is not None and v > 0:
+                    ext_sh_pts.append((d, v))
+    except Exception:
+        pass
+
+    # Collect sorted fiscal year dates (newest first, up to 5 years)
+    all_dates = sorted(set(rev_map.keys()) | set(ni_map.keys()) | set(sh_map.keys()), reverse=True)
+    if not all_dates:
+        return False
+
+    # Update top-level latest Diluted Shares YoY (strict split-adjusted)
+    sh_dates = sorted(sh_map.keys(), reverse=True)
+    if len(sh_dates) >= 2:
+        d_curr, d_prev = sh_dates[0], sh_dates[1]
+        sh_curr, sh_prev = sh_map[d_curr], sh_map[d_prev]
         if sh_curr > 0 and sh_prev > 0:
-            sry = ((sh_prev - sh_curr) / sh_prev) * 100.0
-            if abs(sry) <= 65.0:
+            sry_latest = ((sh_prev - sh_curr) / sh_prev) * 100.0
+            if abs(sry_latest) <= 65.0:
                 stock["sh_curr"] = int(round(sh_curr))
                 stock["sh_prev"] = int(round(sh_prev))
-                stock["sry"] = round(sry, 2)
-                curr_yr = str(curr_date)[:10]
-                stock["sh_per"] = f"FY YoY {curr_yr}"
-                updated = True
+                stock["sry"] = round(sry_latest, 2)
+                stock["sh_per"] = f"FY YoY {d_curr.isoformat()}"
+                stock["per"] = f"TTM / FY {d_curr.isoformat()}"
 
-    # 2. Cash Flow Statement: Cash Dividends Paid, Stock Repurchased, Stock Issued
-    if cf is not None and not getattr(cf, "empty", True):
-        cf_date_str = str(cf.columns[0])[:10] if len(cf.columns) > 0 else ""
-        if cf_date_str:
-            stock["per"] = f"TTM / FY {cf_date_str}"
+    # Recompute top-level Total Shareholder Yield
+    dy_now = stock.get("dy") or 0.0
+    sry_now = stock.get("sry")
+    stock["ty"] = round(dy_now + sry_now, 2) if sry_now is not None else round(dy_now, 2)
 
-        # Dividends Paid (cash outflow -> negative in Yahoo CF)
-        div_vals, _ = _get_series_values(
-            cf,
-            ["Cash Dividends Paid", "Common Stock Dividend Paid"],
+    # Build multi-year annual history records (newest first, max 5 annual fiscal years)
+    annual_hist: List[Dict[str, Any]] = []
+    for idx, fy_date in enumerate(all_dates[:5]):
+        rev_y = rev_map.get(fy_date)
+        ni_y = ni_map.get(fy_date)
+        nm_y = None
+        if rev_y and rev_y > 0 and ni_y is not None:
+            nm_calc = (ni_y / rev_y) * 100.0
+            if -500.0 <= nm_calc <= 500.0:
+                nm_y = round(nm_calc, 2)
+
+        # Annual Cash Dividend Yield for fy_date: sum of dividends in (fy_date - 365d, fy_date] / price at fy_date
+        dy_y = 0.0
+        px_y = _nearest_value(px_pts, fy_date, max_days=45)
+        if px_y and px_y > 0:
+            win_start = fy_date - dt.timedelta(days=366)
+            div_sum = sum(v for d, v in div_pts if win_start < d <= fy_date)
+            dy_calc = (div_sum / px_y) * 100.0
+            if 0.0 <= dy_calc <= 50.0:
+                dy_y = round(dy_calc, 2)
+        elif idx == 0:
+            dy_y = round(dy_now, 2)
+
+        # Annual Net Share Reduction Yield for fy_date
+        sry_y = None
+        if fy_date in sh_map:
+            sh_c = sh_map[fy_date]
+            # Find prior fiscal year in sh_map (300 to 430 days earlier)
+            prev_fy = None
+            for cand_d in sh_dates:
+                gap = (fy_date - cand_d).days
+                if 300 <= gap <= 430:
+                    prev_fy = cand_d
+                    break
+            if prev_fy is not None and sh_map[prev_fy] > 0 and sh_c > 0:
+                sry_calc = ((sh_map[prev_fy] - sh_c) / sh_map[prev_fy]) * 100.0
+                if abs(sry_calc) <= 65.0:
+                    sry_y = round(sry_calc, 2)
+            elif ext_sh_pts:
+                # Fallback for the oldest FY: compare ext_sh_pts at fy_date vs fy_date - 365d
+                e_curr = _nearest_value(ext_sh_pts, fy_date, max_days=75)
+                e_prev = _nearest_value(ext_sh_pts, fy_date - dt.timedelta(days=365), max_days=75)
+                if e_curr and e_prev and e_curr > 0 and e_prev > 0:
+                    sry_calc = ((e_prev - e_curr) / e_prev) * 100.0
+                    if abs(sry_calc) <= 65.0:
+                        sry_y = round(sry_calc, 2)
+
+        if nm_y is None:
+            continue
+
+        ty_y = round(dy_y + sry_y, 2) if sry_y is not None else round(dy_y, 2)
+        annual_hist.append(
+            {
+                "y": str(fy_date.year),
+                "nm": nm_y,
+                "dy": dy_y,
+                "sry": sry_y,
+                "ty": ty_y,
+            }
         )
-        if div_vals:
-            div_paid = abs(div_vals[0][1])
-            stock["div"] = int(round(div_paid))
-            # If TradingView had 0 dividend yield, compute from CF
-            if (stock.get("dy") or 0.0) == 0.0 and div_paid > 0 and mcap > 0:
-                calc_dy = (div_paid / mcap) * 100.0
-                if 0 <= calc_dy <= 40.0:
-                    stock["dy"] = round(calc_dy, 2)
 
-        # Stock Repurchased (cash outflow -> negative in Yahoo CF)
-        rep_vals, _ = _get_series_values(
-            cf,
-            ["Repurchase Of Capital Stock", "Common Stock Payments"],
-        )
-        rep_paid = abs(rep_vals[0][1]) if rep_vals and rep_vals[0][1] < 0 else (
-            abs(rep_vals[0][1]) if rep_vals else 0.0
-        )
-
-        # Stock Issued (cash inflow -> positive in Yahoo CF)
-        iss_vals, _ = _get_series_values(
-            cf,
-            ["Issuance Of Capital Stock", "Common Stock Issuance"],
-        )
-        iss_proc = max(0.0, iss_vals[0][1]) if iss_vals else 0.0
-
-        # Fallback: Net Common Stock Issuance (negative = net buyback)
-        if rep_paid == 0.0 and iss_proc == 0.0:
-            net_iss_vals, _ = _get_series_values(cf, ["Net Common Stock Issuance"])
-            if net_iss_vals:
-                net_iss = net_iss_vals[0][1]
-                if net_iss < 0:
-                    rep_paid = abs(net_iss)
-                else:
-                    iss_proc = net_iss
-
-        stock["rep"] = int(round(rep_paid))
-        stock["iss"] = int(round(iss_proc))
-        if mcap > 0:
-            cfby = ((rep_paid - iss_proc) / mcap) * 100.0
-            if abs(cfby) <= 65.0:
-                stock["cfby"] = round(cfby, 2)
-                updated = True
-
-    # 3. Recompute Total Shareholder Yields
-    dy = stock.get("dy") or 0.0
-    sry = stock.get("sry")
-    cfby = stock.get("cfby")
-    stock["ty"] = round(dy + sry, 2) if sry is not None else round(dy, 2)
-    stock["ty_cf"] = round(dy + cfby, 2) if cfby is not None else round(dy, 2)
-    return updated
+    stock["hist"] = annual_hist
+    return len(annual_hist) > 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Fetch full US stock screener dataset.")
+    parser = argparse.ArgumentParser(description="Fetch full US stock screener dataset with multi-year history.")
     parser.add_argument(
         "--output",
         default="docs/data/stocks.json",
@@ -373,13 +431,13 @@ def main() -> int:
         "--min-enrich-margin",
         type=float,
         default=5.0,
-        help="Enrich buyback/share-reduction financials for stocks with Net Margin >= this %% (default: 5.0)",
+        help="Enrich multi-year financials for stocks with TTM Net Margin >= this %% (default: 5.0)",
     )
     parser.add_argument(
         "--workers",
         type=int,
-        default=10,
-        help="Concurrent workers for Yahoo Finance GAAP financial fetch (default: 10)",
+        default=12,
+        help="Concurrent workers for Yahoo Finance multi-year fetch (default: 12)",
     )
     parser.add_argument(
         "--limit",
@@ -392,8 +450,6 @@ def main() -> int:
     t0 = time.time()
     stocks = fetch_tradingview_universe()
 
-    # Select all profitable / candidate stocks for full GAAP buyback & share-count enrichment
-    # (every US stock with Net Margin >= 5%, or top 300 by market cap regardless of margin)
     candidates = [
         s
         for idx, s in enumerate(stocks)
@@ -403,7 +459,7 @@ def main() -> int:
         candidates = candidates[: args.limit]
 
     print(
-        f"[ENRICH] Fetching audited GAAP Diluted Shares & Cash Flow Buybacks via yfinance "
+        f"[ENRICH] Fetching multi-year GAAP Net Margin, Dividends & Diluted Shares via yfinance "
         f"for {len(candidates)} candidate stocks (workers={args.workers})..."
     )
 
@@ -422,29 +478,39 @@ def main() -> int:
                 elapsed_so_far = time.time() - t0
                 print(
                     f"[PROGRESS] {done_cnt}/{len(candidates)} processed "
-                    f"({ok_cnt} enriched with share/buyback data) in {elapsed_so_far:.1f}s"
+                    f"({ok_cnt} enriched with multi-year history) in {elapsed_so_far:.1f}s"
                 )
 
-    # Sort by Market Cap descending
     stocks.sort(key=lambda r: r.get("mc") or 0, reverse=True)
 
-    matched_default = sum(
-        1 for r in stocks if (r.get("nm") or -999) > 10.0 and (r.get("ty") or -999) > 3.0
-    )
+    def passes_years(r: Dict[str, Any], years: int, min_nm: float = 10.0, min_ty: float = 3.0) -> bool:
+        if years <= 1:
+            return (r.get("nm") or -999) > min_nm and (r.get("ty") or -999) > min_ty
+        hist = r.get("hist") or []
+        if len(hist) < years:
+            return False
+        return all((h.get("nm") or -999) > min_nm and (h.get("ty") or -999) > min_ty for h in hist[:years])
+
+    matched_1y = sum(1 for r in stocks if passes_years(r, 1))
+    matched_3y = sum(1 for r in stocks if passes_years(r, 3))
+    matched_5y = sum(1 for r in stocks if passes_years(r, 5))
 
     payload = {
         "meta": {
             "updated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "total_scanned": len(stocks),
             "enriched_count": ok_cnt,
-            "matched_default": matched_default,
+            "matched_1y": matched_1y,
+            "matched_3y": matched_3y,
+            "matched_5y": matched_5y,
             "sources": [
                 "TradingView US Scanner (Full NYSE/NASDAQ/AMEX Universe)",
-                "Yahoo Finance Audited GAAP Financials (Diluted Shares & Cash Flow)",
+                "Yahoo Finance Multi-Year Audited GAAP Financials & Dividend History",
             ],
             "default_filters": {
                 "min_net_margin": 10,
                 "min_total_yield": 3,
+                "consecutive_years": 3,
             },
         },
         "stocks": stocks,
@@ -458,7 +524,8 @@ def main() -> int:
     elapsed = time.time() - t0
     size_kb = out_path.stat().st_size / 1024.0
     print(
-        f"[DONE] Wrote {len(stocks)} US stocks ({ok_cnt} enriched, {matched_default} match NM>10% & Yield>3%) "
+        f"[DONE] Wrote {len(stocks)} US stocks ({ok_cnt} enriched | "
+        f"1Y={matched_1y}, 3Y={matched_3y}, 5Y={matched_5y}) "
         f"to {out_path} ({size_kb:.1f} KB) in {elapsed:.1f}s"
     )
     return 0

@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=1.3.4" />
+  <link rel="stylesheet" href="./styles.css?v=1.4.0" />
 </head>
 <body>
   <header class="topbar">
@@ -18,7 +18,7 @@
         <div>
           <div class="brand-title-row">
             <h1 class="brand-title">美股股东回报筛选器</h1>
-            <span class="version-badge mono" id="app-version" title="当前前端版本">v1.3.4</span>
+            <span class="version-badge mono" id="app-version" title="当前前端版本">v1.4.0</span>
           </div>
           <p class="brand-sub">全美股 · 净利润率 &amp; 现金分红 + 净回购注销（扣除增发稀释）</p>
         </div>
@@ -87,14 +87,32 @@
 
         <div class="filter-group filter-group-mode">
           <span class="filter-label">
+            连续满足年限
+            <span class="label-hint">每年均达标</span>
+          </span>
+          <div class="segmented" role="radiogroup" aria-label="连续满足年限">
+            <button type="button" class="seg-btn year-btn" data-years="1" aria-pressed="false">
+              近1年
+            </button>
+            <button type="button" class="seg-btn year-btn active" data-years="3" aria-pressed="true">
+              近3年
+            </button>
+            <button type="button" class="seg-btn year-btn" data-years="5" aria-pressed="false">
+              近5年
+            </button>
+          </div>
+        </div>
+
+        <div class="filter-group filter-group-mode">
+          <span class="filter-label">
             回购注销口径
             <span class="label-hint">自动扣除增发</span>
           </span>
           <div class="segmented" role="radiogroup" aria-label="回购注销计算口径">
-            <button type="button" class="seg-btn active" data-mode="sry" aria-pressed="true">
+            <button type="button" class="seg-btn mode-btn active" data-mode="sry" aria-pressed="true">
               股本净缩减
             </button>
-            <button type="button" class="seg-btn" data-mode="dy" aria-pressed="false">
+            <button type="button" class="seg-btn mode-btn" data-mode="dy" aria-pressed="false">
               仅现金股息
             </button>
           </div>
@@ -217,7 +235,7 @@
               <th class="col-num sortable" data-sort="active_by">
                 <span id="th-buyback-label">净回购注销率</span><span class="sort-icon"></span>
               </th>
-              <th class="col-period">财报基准</th>
+              <th class="col-period">历年达标</th>
               <th class="col-action">喜欢 / 排除</th>
             </tr>
           </thead>
@@ -491,6 +509,6 @@
     <button type="button" class="toast-undo" id="btn-toast-undo">撤销</button>
   </div>
 
-  <script src="./app.js?v=1.3.4"></script>
+  <script src="./app.js?v=1.4.0"></script>
 </body>
 </html>

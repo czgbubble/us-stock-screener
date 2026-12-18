@@ -1819,3 +1819,79 @@ th.sortable:not(.active-sort) .sort-icon::after {
   gap: 8px;
   margin-top: 4px;
 }
+
+/* Multi-Year Consecutive Streak & Drawer History Table */
+.streak-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.streak-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.streak-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  display: inline-block;
+}
+
+.streak-dot.pass {
+  background: var(--positive-bar);
+}
+
+.streak-dot.fail {
+  background: #fca5a5;
+}
+
+.streak-label {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.hist-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 6px;
+}
+
+.hist-table th,
+.hist-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-light);
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.hist-table th:first-child,
+.hist-table td:first-child {
+  text-align: left;
+}
+
+.hist-table th {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: var(--bg-subtle);
+}
+
+.hist-table tr:last-child td {
+  border-bottom: none;
+}
+
+.hist-pass {
+  color: var(--positive);
+  font-weight: 700;
+}
+
+.hist-fail {
+  color: var(--negative);
+}

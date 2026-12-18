@@ -268,16 +268,37 @@
   function normalizeImportedTicker(raw) {
     const tk = normTicker(raw);
     if (!tk || tk.includes(".")) return tk;
-    if (STATE.market === "jp" && /^[0-9][0-9A-Z]{3}$/.test(tk)) {
-      return `${tk}.T`;
-    }
-    if (STATE.market === "hk" && /^\d{1,5}$/.test(tk)) {
-      return `${tk.padStart(4, "0")}.HK`;
-    }
-    if (STATE.market === "cn" && /^\d{6}$/.test(tk)) {
+
+    // 6-digit China A-share (e.g. 603893 -> 603893.SS, 000333 / 300750 -> .SZ)
+    if (/^\d{6}$/.test(tk)) {
       if (tk.startsWith("6")) return `${tk}.SS`;
       if (tk.startsWith("0") || tk.startsWith("3")) return `${tk}.SZ`;
+      return tk;
     }
+
+    // 5-digit HK code (e.g. 01883 -> 1883.HK, 00700 -> 0700.HK)
+    if (/^0\d{4}$/.test(tk)) {
+      const n = parseInt(tk, 10);
+      return n > 0 ? `${String(n).padStart(4, "0")}.HK` : tk;
+    }
+
+    // 1-3 digit HK code (e.g. 700 -> 0700.HK, 5 -> 0005.HK) or 4-digit leading-zero HK code (0700 -> 0700.HK)
+    if (/^\d{1,3}$/.test(tk) || /^0\d{3}$/.test(tk)) {
+      const n = parseInt(tk, 10);
+      return n > 0 ? `${String(n).padStart(4, "0")}.HK` : tk;
+    }
+
+    // 4-char alphanumeric TSE code containing a letter (e.g. 296A -> 296A.T)
+    if (/^[0-9][0-9A-Z]{3}$/.test(tk) && /[A-Z]/.test(tk)) {
+      return `${tk}.T`;
+    }
+
+    // 4-digit non-zero-prefixed code (e.g. 8747 vs 1883): use HK if on HK tab, otherwise JP TSE
+    if (/^[1-9]\d{3}$/.test(tk)) {
+      return STATE.market === "hk" ? `${tk}.HK` : `${tk}.T`;
+    }
+
+    // US / pure-letter tickers (e.g. SOR, AAPL, BRK-B) stay as-is
     return tk;
   }
 

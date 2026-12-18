@@ -1,13 +1,13 @@
-name: Update Stock Screener Data (US, JP & HK)
+name: Update Stock Screener Data (US, JP, HK & CN)
 
 on:
   schedule:
-    # Run every weekday at 22:30 UTC (after HK, Tokyo, and US market close)
+    # Run every weekday at 22:30 UTC (after CN, HK, Tokyo, and US market close)
     - cron: "30 22 * * 1-5"
   workflow_dispatch:
     inputs:
       market:
-        description: "Which market to update (all, us, jp, hk)"
+        description: "Which market to update (all, us, jp, hk, cn)"
         required: false
         default: "all"
         type: choice
@@ -16,6 +16,7 @@ on:
           - us
           - jp
           - hk
+          - cn
 
 permissions:
   contents: write
@@ -27,7 +28,7 @@ concurrency:
 jobs:
   fetch-and-commit:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -60,14 +61,20 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: python scripts/fetch_hk_stocks.py --output docs/data/stocks_hk.json
 
+      - name: Fetch full China A-Share (SSE/SZSE) fundamentals & multi-year history
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'cn' }}
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python scripts/fetch_cn_stocks.py --output docs/data/stocks_cn.json
+
       - name: Commit updated datasets
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/data/stocks.json docs/data/stocks_jp.json docs/data/stocks_hk.json
+          git add docs/data/stocks.json docs/data/stocks_jp.json docs/data/stocks_hk.json docs/data/stocks_cn.json
           if git diff --cached --quiet; then
             echo "No changes to stock datasets"
           else
-            git commit -m "chore(data): update stock screener datasets (US, JP & HK)"
+            git commit -m "chore(data): update stock screener datasets (US, JP, HK & CN)"
             git push
           fi

@@ -26,70 +26,104 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fetch-market:
+  fetch-us:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'us' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - market: us
-            script: scripts/fetch_us_stocks.py
-            output: docs/data/stocks.json
-            artifact: data-us
-          - market: jp
-            script: scripts/fetch_jp_stocks.py
-            output: docs/data/stocks_jp.json
-            artifact: data-jp
-          - market: hk
-            script: scripts/fetch_hk_stocks.py
-            output: docs/data/stocks_hk.json
-            artifact: data-hk
-          - market: cn
-            script: scripts/fetch_cn_stocks.py
-            output: docs/data/stocks_cn.json
-            artifact: data-cn
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == matrix.market }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
           cache-dependency-path: "scripts/requirements.txt"
-
-      - name: Install Python dependencies
-        run: pip install -r scripts/requirements.txt
-
-      - name: Fetch ${{ matrix.market }} stock data
+      - run: pip install -r scripts/requirements.txt
+      - name: Fetch US stocks
         env:
           PYTHONUNBUFFERED: "1"
-        run: python ${{ matrix.script }} --output ${{ matrix.output }}
-
-      - name: Upload ${{ matrix.market }} dataset artifact
-        uses: actions/upload-artifact@v4
+        run: python scripts/fetch_us_stocks.py --output docs/data/stocks.json
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.output }}
+          name: data-us
+          path: docs/data/stocks.json
+          retention-days: 1
+
+  fetch-jp:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'jp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "scripts/requirements.txt"
+      - run: pip install -r scripts/requirements.txt
+      - name: Fetch JP stocks
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python scripts/fetch_jp_stocks.py --output docs/data/stocks_jp.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: data-jp
+          path: docs/data/stocks_jp.json
+          retention-days: 1
+
+  fetch-hk:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'hk' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "scripts/requirements.txt"
+      - run: pip install -r scripts/requirements.txt
+      - name: Fetch HK stocks
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python scripts/fetch_hk_stocks.py --output docs/data/stocks_hk.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: data-hk
+          path: docs/data/stocks_hk.json
+          retention-days: 1
+
+  fetch-cn:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'cn' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "scripts/requirements.txt"
+      - run: pip install -r scripts/requirements.txt
+      - name: Fetch CN A-share stocks
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python scripts/fetch_cn_stocks.py --output docs/data/stocks_cn.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: data-cn
+          path: docs/data/stocks_cn.json
           retention-days: 1
 
   commit-datasets:
-    needs: fetch-market
-    if: ${{ always() && contains(needs.fetch-market.result, 'success') }}
+    needs: [fetch-us, fetch-jp, fetch-hk, fetch-cn]
+    if: ${{ always() && (needs.fetch-us.result == 'success' || needs.fetch-jp.result == 'success' || needs.fetch-hk.result == 'success' || needs.fetch-cn.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download updated datasets
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
           path: docs/data
           merge-multiple: true
-
       - name: Commit updated datasets
         run: |
           git config user.name "github-actions[bot]"

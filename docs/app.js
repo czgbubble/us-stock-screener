@@ -1322,6 +1322,32 @@
                 : `https://www.sec.gov/edgar/searchedgar/companysearch`
             }" target="_blank" rel="noopener noreferrer">SEC EDGAR 财报 ↗</a>`;
 
+    const fiveYearPeriods = (() => {
+      const p5 = getPeriodsForWindow(stock, 5);
+      if (p5.length >= 5) return p5;
+      const cur = { y: "TTM", nm: stock.nm, dy: stock.dy, sry: stock.sry, ty: stock.ty };
+      const hist = Array.isArray(stock.hist) ? stock.hist : [];
+      if (!hist.length) return [cur];
+      return [cur, ...hist].slice(0, 5);
+    })();
+
+    const histRowsHtml = fiveYearPeriods
+      .map((h) => {
+        const tyVal = getPeriodTotalYield(h);
+        const ok = periodPasses(h, STATE.minNetMargin, STATE.minTotalYield);
+        const tyCls = tyVal !== null && tyVal >= (STATE.minTotalYield ?? 3) ? "val-pos" : tyVal !== null && tyVal < 0 ? "val-neg" : "";
+        return `
+          <tr>
+            <td><strong>${escHtml(h.y)}</strong></td>
+            <td class="${tyCls}"><strong>${fmtPct(tyVal)}</strong></td>
+            <td>${fmtPct(h.dy)}</td>
+            <td class="${h.sry > 0 ? "val-pos" : h.sry < 0 ? "val-neg" : ""}">${fmtPct(h.sry, true)}</td>
+            <td>${fmtPct(h.nm)}</td>
+            <td class="${ok ? "hist-pass" : "hist-fail"}">${ok ? "✓" : "✕"}</td>
+          </tr>`;
+      })
+      .join("");
+
     $("drawer-body").innerHTML = `
       <div class="drawer-action-bar">
         <button type="button" class="btn btn-ghost drawer-fav-btn ${fav ? "is-fav" : ""}" id="btn-drawer-toggle-fav">
@@ -1357,6 +1383,27 @@
         <div class="kpi-box">
           <div class="kpi-label">总市值</div>
           <div class="kpi-val mono">${fmtMoney(stock.mc)}</div>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <h3>历年近 5 年综合股息明细</h3>
+        <div class="table-scroll">
+          <table class="hist-table">
+            <thead>
+              <tr>
+                <th>年份</th>
+                <th>综合股息</th>
+                <th>现金股息</th>
+                <th>净注销率</th>
+                <th>净利润率</th>
+                <th>达标</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${histRowsHtml}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -1416,43 +1463,6 @@
           注：稀释股本取自经审计且已拆股复权的 GAAP 利润表，已扣除所有增发及股权激励（SBC）带来的股本稀释。
         </p>
       </div>
-
-      ${
-        Array.isArray(stock.hist) && stock.hist.length
-          ? `
-      <div class="drawer-section">
-        <h3>历年达标明细（近 1 / 3 / 5 年）</h3>
-        <table class="hist-table">
-          <thead>
-            <tr>
-              <th>年份</th>
-              <th>净利润率</th>
-              <th>现金股息</th>
-              <th>净注销率</th>
-              <th>综合股息</th>
-              <th>达标</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${stock.hist
-              .map((h) => {
-                const ok = periodPasses(h, STATE.minNetMargin, STATE.minTotalYield);
-                return `
-                  <tr>
-                    <td>${escHtml(h.y)}</td>
-                    <td>${fmtPct(h.nm)}</td>
-                    <td>${fmtPct(h.dy)}</td>
-                    <td class="${h.sry > 0 ? "val-pos" : h.sry < 0 ? "val-neg" : ""}">${fmtPct(h.sry, true)}</td>
-                    <td>${fmtPct(getPeriodTotalYield(h))}</td>
-                    <td class="${ok ? "hist-pass" : "hist-fail"}">${ok ? "✓" : "✕"}</td>
-                  </tr>`;
-              })
-              .join("")}
-          </tbody>
-        </table>
-      </div>`
-          : ""
-      }
 
       <div class="drawer-section">
         <h3>原始财报与行情核验</h3>

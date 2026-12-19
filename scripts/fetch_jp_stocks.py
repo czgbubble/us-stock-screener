@@ -267,6 +267,7 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
     try:
         tk = yf.Ticker(ticker)
         inc = tk.income_stmt
+        bs = tk.balance_sheet
         hist_px = tk.history(period="7y", interval="1mo", auto_adjust=False, actions=True)
     except Exception:
         return False
@@ -276,7 +277,7 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
 
     rev_map = _get_row_by_date(inc, ["Total Revenue", "Operating Revenue"])
     ni_map = _get_row_by_date(inc, ["Net Income", "Net Income Common Stockholders"])
-    sh_map = _get_row_by_date(inc, ["Diluted Average Shares", "Basic Average Shares"])
+    sh_map = _get_row_by_date(bs, ["Share Issued"])
 
     px_pts: List[Tuple[dt.date, float]] = []
     div_pts: List[Tuple[dt.date, float]] = []
@@ -292,19 +293,7 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
             if dv is not None and dv > 0:
                 div_pts.append((d, dv))
 
-    ext_sh_pts: List[Tuple[dt.date, float]] = []
-    try:
-        sh_full = tk.get_shares_full(start=(dt.date.today() - dt.timedelta(days=365 * 7)).isoformat())
-        if sh_full is not None and len(sh_full) > 0:
-            for ts, val in sh_full.items():
-                d = parse_date_obj(ts)
-                v = parse_float(val)
-                if d is not None and v is not None and v > 0:
-                    ext_sh_pts.append((d, v))
-    except Exception:
-        pass
-
-    all_dates = sorted(set(rev_map.keys()) | set(ni_map.keys()) | set(sh_map.keys()), reverse=True)
+    all_dates = sorted(set(rev_map.keys()) | set(ni_map.keys()), reverse=True)
     if not all_dates:
         return False
 
@@ -347,11 +336,16 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
             dy_y = round(dy_now, 2)
 
         sry_y = None
-        if fy_date in sh_map:
-            sh_c = sh_map[fy_date]
+        bs_curr_d = None
+        for cand_d in sh_dates:
+            if abs((fy_date - cand_d).days) <= 30:
+                bs_curr_d = cand_d
+                break
+        if bs_curr_d is not None:
+            sh_c = sh_map[bs_curr_d]
             prev_fy = None
             for cand_d in sh_dates:
-                gap = (fy_date - cand_d).days
+                gap = (bs_curr_d - cand_d).days
                 if 300 <= gap <= 430:
                     prev_fy = cand_d
                     break
@@ -359,13 +353,6 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
                 sry_calc = ((sh_map[prev_fy] - sh_c) / sh_map[prev_fy]) * 100.0
                 if abs(sry_calc) <= 65.0:
                     sry_y = round(sry_calc, 2)
-            elif ext_sh_pts:
-                e_curr = _nearest_value(ext_sh_pts, fy_date, max_days=75)
-                e_prev = _nearest_value(ext_sh_pts, fy_date - dt.timedelta(days=365), max_days=75)
-                if e_curr and e_prev and e_curr > 0 and e_prev > 0:
-                    sry_calc = ((e_prev - e_curr) / e_prev) * 100.0
-                    if abs(sry_calc) <= 65.0:
-                        sry_y = round(sry_calc, 2)
 
         if nm_y is None:
             continue
@@ -473,6 +460,7 @@ def main() -> int:
         "meta": {
             "market": "JP",
             "currency": "JPY",
+            "share_basis": "share_issued",
             "updated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "total_scanned": len(stocks),
             "enriched_count": ok_cnt,

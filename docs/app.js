@@ -1440,27 +1440,27 @@
       </div>
 
       <div class="drawer-section">
-        <h3>净回购注销明细 — 股本净缩减口径 (${escHtml(stock.sh_per || "YoY")})</h3>
+        <h3>总股本净注销明细 — 严格注销口径 (${escHtml(stock.sh_per || "YoY")})</h3>
         <div class="kv-list">
           <div class="kv-row">
-            <span class="kv-key">上年同期稀释股本</span>
+            <span class="kv-key">上年已发行总股本</span>
             <span class="kv-val">${fmtShares(stock.sh_prev)}</span>
           </div>
           <div class="kv-row">
-            <span class="kv-key">最新一期稀释股本</span>
+            <span class="kv-key">最新已发行总股本</span>
             <span class="kv-val">${fmtShares(stock.sh_curr)}</span>
           </div>
           <div class="kv-row">
-            <span class="kv-key">同比股本净变化</span>
+            <span class="kv-key">同比总股本净变化</span>
             <span class="kv-val ${shDiff > 0 ? "val-pos" : shDiff < 0 ? "val-neg" : ""}">${shDiffLabel}</span>
           </div>
           <div class="kv-row">
-            <span class="kv-key">净回购注销率 (Share Reduction)</span>
+            <span class="kv-key">净回购注销率 (Share Issued)</span>
             <span class="kv-val ${stock.sry > 0 ? "val-pos" : stock.sry < 0 ? "val-neg" : ""}">${fmtPct(stock.sry, true)}</span>
           </div>
         </div>
         <p class="drawer-note">
-          注：稀释股本取自经审计且已拆股复权的 GAAP 利润表，已扣除所有增发及股权激励（SBC）带来的股本稀释。
+          注：取自资产负债表「已发行总股本（Share Issued）」，光回购不注销不计入，只有真正办理注销才会减少总股本，增发/转股将直接扣减。
         </p>
       </div>
 

@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=1.8.1" />
+  <link rel="stylesheet" href="./styles.css?v=1.9.0" />
 </head>
 <body>
   <header class="topbar">
@@ -18,7 +18,7 @@
         <div>
           <div class="brand-title-row">
             <h1 class="brand-title" id="brand-title">美股股东回报筛选器</h1>
-            <span class="version-badge mono" id="app-version" title="当前前端版本">v1.8.1</span>
+            <span class="version-badge mono" id="app-version" title="当前前端版本">v1.9.0</span>
           </div>
           <p class="brand-sub" id="brand-sub">全美股 · 净利润率 &amp; 现金分红 + 净回购注销（扣除增发稀释）</p>
         </div>
@@ -74,7 +74,7 @@
         <div class="filter-group">
           <label class="filter-label" for="input-total-yield">
             综合股息率 (股息 + 净回购注销)
-            <span class="label-hint" id="yield-formula-hint">现金股息 + 股本净缩减</span>
+            <span class="label-hint" id="yield-formula-hint">现金股息 + 总股本净注销</span>
           </label>
           <div class="input-with-presets">
             <div class="num-input-wrap">
@@ -112,11 +112,11 @@
         <div class="filter-group filter-group-mode">
           <span class="filter-label">
             回购注销口径
-            <span class="label-hint">自动扣除增发</span>
+            <span class="label-hint">严格总股本</span>
           </span>
           <div class="segmented" role="radiogroup" aria-label="回购注销计算口径">
             <button type="button" class="seg-btn mode-btn active" data-mode="sry" aria-pressed="true">
-              股本净缩减
+              总股本净注销
             </button>
             <button type="button" class="seg-btn mode-btn" data-mode="dy" aria-pressed="false">
               仅现金股息
@@ -334,12 +334,11 @@
         </div>
 
         <div class="method-block">
-          <h3>3. 净回购注销率 — 股本净缩减口径（默认，严格扣除增发）</h3>
-          <p class="formula-box mono">净回购注销率 = (上年稀释股本 − 最新稀释股本) ÷ 上年稀释股本 × 100%</p>
+          <h3>3. 净回购注销率 — 严格已发行总股本口径（仅真正注销才计入）</h3>
+          <p class="formula-box mono">净回购注销率 = (上年已发行总股本 − 最新已发行总股本) ÷ 上年已发行总股本 × 100%</p>
           <ul>
-            <li><strong>为什么不用单纯的回购金额？</strong> 许多美股公司虽然花钱回购，但同时通过股权激励（SBC）、期权行权或增发不断发行新股，或者回购后不注销又重新发放，导致股东实际持股比例并未上升。</li>
-            <li><strong>严格净注销：</strong> 只有当回购真正注销/减少流通股本，且超过全部增发与股权激励稀释时，稀释股本（Diluted Shares）才会净下降（正值）。若增发多于回购，该指标为<strong>负值</strong>，将直接抵减现金股息率。</li>
-            <li><strong>天然拆股复权：</strong> 本系统强制从<strong>同一份 SEC 财报文件（相同 Accession Number）</strong>中提取当期与上年同期稀释股本，依据 GAAP 追溯重述规则，天然免疫拆股/合股失真。</li>
+            <li><strong>光回购不注销不算：</strong> 取自资产负债表的 <code>已发行总股本 (Share Issued)</code>。公司回购后如果只放在库存股/回购专户不办理注销，总股本不会变化（计为 <code>0%</code>）。</li>
+            <li><strong>严格净注销：</strong> 只有真正办理股份注销、且注销规模超过增发/转股时，总股本才会净减少（正值）。若增发/可转债转股导致总股本扩张，该项为<strong>负值</strong>并直接抵减现金股息率。</li>
           </ul>
         </div>
 
@@ -531,6 +530,6 @@
     <button type="button" class="toast-undo" id="btn-toast-undo">撤销</button>
   </div>
 
-  <script src="./app.js?v=1.8.1"></script>
+  <script src="./app.js?v=1.9.0"></script>
 </body>
 </html>

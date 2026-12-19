@@ -281,17 +281,18 @@ def _nearest_value(series_pts: List[Tuple[dt.date, float]], target: dt.date, max
 
 def enrich_single_stock(stock: Dict[str, Any]) -> bool:
     """
-    Fetch multi-year annual GAAP income statement + 6-year monthly price/dividend history
-    + historical share counts from Yahoo Finance to compute:
-      - Current / latest FY Net Share Reduction Yield (sry) & Total Yield (ty)
-      - Multi-year annual history array `hist` (up to 5 fiscal years, newest first):
-          [{ "y": "2025", "nm": 32.24, "dy": 2.08, "sry": 3.39, "ty": 5.47 }, ...]
+    Fetch multi-year annual GAAP income statement + balance sheet (Share Issued)
+    + 7-year monthly price/dividend history from Yahoo Finance to compute:
+      - Strict Share Cancellation Yield: (Prior Share Issued - Current Share Issued) / Prior Share Issued
+        (Treasury stock / un-retired buybacks do NOT reduce Share Issued; only true cancellations do;
+         issuances increase Share Issued and reduce Total Yield.)
+      - Multi-year annual history array `hist` (up to 5 fiscal years, newest first).
     """
     ticker = stock["t"]
-    mcap = stock.get("mc") or 0
     try:
         tk = yf.Ticker(ticker)
         inc = tk.income_stmt
+        bs = tk.balance_sheet
         hist_px = tk.history(period="7y", interval="1mo", auto_adjust=False, actions=True)
     except Exception:
         return False
@@ -301,7 +302,7 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
 
     rev_map = _get_row_by_date(inc, ["Total Revenue", "Operating Revenue"])
     ni_map = _get_row_by_date(inc, ["Net Income", "Net Income Common Stockholders"])
-    sh_map = _get_row_by_date(inc, ["Diluted Average Shares", "Basic Average Shares"])
+    sh_map = _get_row_by_date(bs, ["Share Issued"])
 
     # Build monthly price & dividend lookup from 7-year history (split-adjusted Close & Dividends)
     px_pts: List[Tuple[dt.date, float]] = []
@@ -318,25 +319,11 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
             if dv is not None and dv > 0:
                 div_pts.append((d, dv))
 
-    # Fetch extended historical share counts (for oldest FY's YoY share reduction)
-    ext_sh_pts: List[Tuple[dt.date, float]] = []
-    try:
-        sh_full = tk.get_shares_full(start=(dt.date.today() - dt.timedelta(days=365 * 7)).isoformat())
-        if sh_full is not None and len(sh_full) > 0:
-            for ts, val in sh_full.items():
-                d = parse_date_obj(ts)
-                v = parse_float(val)
-                if d is not None and v is not None and v > 0:
-                    ext_sh_pts.append((d, v))
-    except Exception:
-        pass
-
-    # Collect sorted fiscal year dates (newest first, up to 5 years)
-    all_dates = sorted(set(rev_map.keys()) | set(ni_map.keys()) | set(sh_map.keys()), reverse=True)
+    all_dates = sorted(set(rev_map.keys()) | set(ni_map.keys()), reverse=True)
     if not all_dates:
         return False
 
-    # Update top-level latest Diluted Shares YoY (strict split-adjusted)
+    # Update top-level latest Share Issued YoY (strict cancellation basis)
     sh_dates = sorted(sh_map.keys(), reverse=True)
     if len(sh_dates) >= 2:
         d_curr, d_prev = sh_dates[0], sh_dates[1]
@@ -366,7 +353,6 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
             if -500.0 <= nm_calc <= 500.0:
                 nm_y = round(nm_calc, 2)
 
-        # Annual Cash Dividend Yield for fy_date: sum of dividends in (fy_date - 365d, fy_date] / price at fy_date
         dy_y = 0.0
         px_y = _nearest_value(px_pts, fy_date, max_days=45)
         if px_y and px_y > 0:
@@ -378,14 +364,19 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
         elif idx == 0:
             dy_y = round(dy_now, 2)
 
-        # Annual Net Share Reduction Yield for fy_date
+        # Annual strict Share Issued YoY cancellation rate
         sry_y = None
-        if fy_date in sh_map:
-            sh_c = sh_map[fy_date]
-            # Find prior fiscal year in sh_map (300 to 430 days earlier)
+        # Match balance sheet Share Issued date closest to fy_date (within ±30 days)
+        bs_curr_d = None
+        for cand_d in sh_dates:
+            if abs((fy_date - cand_d).days) <= 30:
+                bs_curr_d = cand_d
+                break
+        if bs_curr_d is not None:
+            sh_c = sh_map[bs_curr_d]
             prev_fy = None
             for cand_d in sh_dates:
-                gap = (fy_date - cand_d).days
+                gap = (bs_curr_d - cand_d).days
                 if 300 <= gap <= 430:
                     prev_fy = cand_d
                     break
@@ -393,14 +384,6 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
                 sry_calc = ((sh_map[prev_fy] - sh_c) / sh_map[prev_fy]) * 100.0
                 if abs(sry_calc) <= 65.0:
                     sry_y = round(sry_calc, 2)
-            elif ext_sh_pts:
-                # Fallback for the oldest FY: compare ext_sh_pts at fy_date vs fy_date - 365d
-                e_curr = _nearest_value(ext_sh_pts, fy_date, max_days=75)
-                e_prev = _nearest_value(ext_sh_pts, fy_date - dt.timedelta(days=365), max_days=75)
-                if e_curr and e_prev and e_curr > 0 and e_prev > 0:
-                    sry_calc = ((e_prev - e_curr) / e_prev) * 100.0
-                    if abs(sry_calc) <= 65.0:
-                        sry_y = round(sry_calc, 2)
 
         if nm_y is None:
             continue
@@ -506,6 +489,9 @@ def main() -> int:
 
     payload = {
         "meta": {
+            "market": "US",
+            "currency": "USD",
+            "share_basis": "share_issued",
             "updated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "total_scanned": len(stocks),
             "enriched_count": ok_cnt,

@@ -304,6 +304,24 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
     ni_map = _get_row_by_date(inc, ["Net Income", "Net Income Common Stockholders"])
     sh_map = _get_row_by_date(bs, ["Share Issued"])
 
+    used_multiclass = False
+    if sh_map:
+        latest_bs_sh = sh_map[max(sh_map.keys())]
+        p_now = stock.get("p") or 0.0
+        mc_now = stock.get("mc") or 0.0
+        if p_now > 0 and mc_now > 0 and latest_bs_sh > 0:
+            implied_sh = mc_now / p_now
+            if implied_sh > latest_bs_sh * 1.12:
+                try:
+                    from sec_multiclass import fetch_sec_combined_shares
+
+                    sec_sh_map = fetch_sec_combined_shares(ticker, implied_sh, latest_bs_sh)
+                    if sec_sh_map:
+                        sh_map = sec_sh_map
+                        used_multiclass = True
+                except Exception:
+                    pass
+
     # Build monthly price & dividend lookup from 7-year history (split-adjusted Close & Dividends)
     px_pts: List[Tuple[dt.date, float]] = []
     div_pts: List[Tuple[dt.date, float]] = []
@@ -334,7 +352,7 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
                 stock["sh_curr"] = int(round(sh_curr))
                 stock["sh_prev"] = int(round(sh_prev))
                 stock["sry"] = round(sry_latest, 2)
-                stock["sh_per"] = f"FY YoY {d_curr.isoformat()}"
+                stock["sh_per"] = f"FY YoY {d_curr.isoformat()}" + (" (A+B合并)" if used_multiclass else "")
                 stock["per"] = f"TTM / FY {d_curr.isoformat()}"
 
     # Recompute top-level Total Shareholder Yield
@@ -443,10 +461,13 @@ def main() -> int:
     args = parser.parse_args()
 
     from cache_utils import carry_forward_missing_history, load_previous_by_ticker, select_shard
+    from sec_multiclass import get_sec_ticker_cik_map
 
     t0 = time.time()
     out_path = Path(args.output)
     prev_map = load_previous_by_ticker(out_path) if args.shard_count <= 1 else {}
+    sec_ciks = get_sec_ticker_cik_map()
+    print(f"[SEC] Loaded {len(sec_ciks)} US ticker->CIK mappings for multi-class (A+B) share verification")
     stocks = fetch_tradingview_universe()
 
     candidates = [

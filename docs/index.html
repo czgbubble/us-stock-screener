@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=1.9.0" />
+  <link rel="stylesheet" href="./styles.css?v=1.9.1" />
 </head>
 <body>
   <header class="topbar">
@@ -18,7 +18,7 @@
         <div>
           <div class="brand-title-row">
             <h1 class="brand-title" id="brand-title">美股股东回报筛选器</h1>
-            <span class="version-badge mono" id="app-version" title="当前前端版本">v1.9.0</span>
+            <span class="version-badge mono" id="app-version" title="当前前端版本">v1.9.1</span>
           </div>
           <p class="brand-sub" id="brand-sub">全美股 · 净利润率 &amp; 现金分红 + 净回购注销（扣除增发稀释）</p>
         </div>
@@ -339,6 +339,7 @@
           <ul>
             <li><strong>光回购不注销不算：</strong> 取自资产负债表的 <code>已发行总股本 (Share Issued)</code>。公司回购后如果只放在库存股/回购专户不办理注销，总股本不会变化（计为 <code>0%</code>）。</li>
             <li><strong>严格净注销：</strong> 只有真正办理股份注销、且注销规模超过增发/转股时，总股本才会净减少（正值）。若增发/可转债转股导致总股本扩张，该项为<strong>负值</strong>并直接抵减现金股息率。</li>
+            <li><strong>美股双层股本 / UP-C 架构自动合并 (A+B)：</strong> 对美股中大股东持有 Class B / C / V 份额的公司（如 <code>HESM</code>、<code>GCMG</code>、<code>KNTK</code>、<code>LB</code> 等），自动从 SEC 10-K 资产负债表合并计算全部普通/合伙股本，避免“B 转 A 减持”被误判为大幅增发稀释。</li>
           </ul>
         </div>
 
@@ -530,6 +531,6 @@
     <button type="button" class="toast-undo" id="btn-toast-undo">撤销</button>
   </div>
 
-  <script src="./app.js?v=1.9.0"></script>
+  <script src="./app.js?v=1.9.1"></script>
 </body>
 </html>

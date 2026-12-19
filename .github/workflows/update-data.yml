@@ -26,9 +26,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fetch-and-commit:
+  fetch-market:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - market: us
+            script: scripts/fetch_us_stocks.py
+            output: docs/data/stocks.json
+            artifact: data-us
+          - market: jp
+            script: scripts/fetch_jp_stocks.py
+            output: docs/data/stocks_jp.json
+            artifact: data-jp
+          - market: hk
+            script: scripts/fetch_hk_stocks.py
+            output: docs/data/stocks_hk.json
+            artifact: data-hk
+          - market: cn
+            script: scripts/fetch_cn_stocks.py
+            output: docs/data/stocks_cn.json
+            artifact: data-cn
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == matrix.market }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,29 +64,31 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r scripts/requirements.txt
 
-      - name: Fetch full US stock fundamentals & multi-year history
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'us' }}
+      - name: Fetch ${{ matrix.market }} stock data
         env:
           PYTHONUNBUFFERED: "1"
-        run: python scripts/fetch_us_stocks.py --output docs/data/stocks.json
+        run: python ${{ matrix.script }} --output ${{ matrix.output }}
 
-      - name: Fetch full Japan (TSE) stock fundamentals & multi-year history
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'jp' }}
-        env:
-          PYTHONUNBUFFERED: "1"
-        run: python scripts/fetch_jp_stocks.py --output docs/data/stocks_jp.json
+      - name: Upload ${{ matrix.market }} dataset artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.output }}
+          retention-days: 1
 
-      - name: Fetch full Hong Kong (HKEX) stock fundamentals & multi-year history
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'hk' }}
-        env:
-          PYTHONUNBUFFERED: "1"
-        run: python scripts/fetch_hk_stocks.py --output docs/data/stocks_hk.json
+  commit-datasets:
+    needs: fetch-market
+    if: ${{ always() && contains(needs.fetch-market.result, 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Fetch full China A-Share (SSE/SZSE) fundamentals & multi-year history
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'cn' }}
-        env:
-          PYTHONUNBUFFERED: "1"
-        run: python scripts/fetch_cn_stocks.py --output docs/data/stocks_cn.json
+      - name: Download updated datasets
+        uses: actions/download-artifact@v4
+        with:
+          path: docs/data
+          merge-multiple: true
 
       - name: Commit updated datasets
         run: |

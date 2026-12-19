@@ -1,0 +1,52 @@
+"""
+Carry-forward cache helper for stock screener pipelines.
+
+If Yahoo Finance temporarily rate-limits (HTTP 429) or fails for any ticker during a run,
+preserve its previously fetched multi-year `hist`, `sry`, `sh_curr`, `sh_prev`, `sh_per`,
+and `per`, while keeping today's fresh TradingView price, market cap, TTM margin, and
+dividend yield, and recomputing `ty = dy + sry`.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Dict, List
+
+
+def load_previous_by_ticker(out_path: Path) -> Dict[str, Dict[str, Any]]:
+    if not out_path.exists():
+        return {}
+    try:
+        with open(out_path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+        stocks = payload.get("stocks") or []
+        return {s["t"]: s for s in stocks if isinstance(s, dict) and s.get("t")}
+    except Exception:
+        return {}
+
+
+def carry_forward_missing_history(
+    stocks: List[Dict[str, Any]],
+    prev_map: Dict[str, Dict[str, Any]],
+) -> int:
+    """Carry forward previous multi-year history when current fetch returned empty hist."""
+    carried = 0
+    for s in stocks:
+        if s.get("hist"):
+            continue
+        prev = prev_map.get(s.get("t", ""))
+        if not prev or not prev.get("hist"):
+            continue
+        s["hist"] = prev["hist"]
+        if s.get("sry") is None and prev.get("sry") is not None:
+            s["sry"] = prev["sry"]
+            s["sh_curr"] = prev.get("sh_curr")
+            s["sh_prev"] = prev.get("sh_prev")
+            s["sh_per"] = prev.get("sh_per") or s.get("sh_per", "")
+            s["per"] = prev.get("per") or s.get("per", "TTM")
+        dy = s.get("dy") or 0.0
+        sry = s.get("sry")
+        s["ty"] = round(dy + sry, 2) if sry is not None else round(dy, 2)
+        carried += 1
+    return carried

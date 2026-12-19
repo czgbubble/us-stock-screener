@@ -429,8 +429,8 @@ def main() -> int:
     parser.add_argument(
         "--workers",
         type=int,
-        default=12,
-        help="Concurrent workers for Yahoo Finance multi-year fetch (default: 12)",
+        default=6,
+        help="Concurrent workers for Yahoo Finance multi-year fetch (default: 6)",
     )
     parser.add_argument(
         "--limit",
@@ -440,7 +440,11 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    from cache_utils import carry_forward_missing_history, load_previous_by_ticker
+
     t0 = time.time()
+    out_path = Path(args.output)
+    prev_map = load_previous_by_ticker(out_path)
     stocks = fetch_tradingview_cn_universe()
 
     candidates = [
@@ -473,6 +477,11 @@ def main() -> int:
                     f"[PROGRESS CN] {done_cnt}/{len(candidates)} processed "
                     f"({ok_cnt} enriched with multi-year history) in {elapsed_so_far:.1f}s"
                 )
+
+    carried = carry_forward_missing_history(stocks, prev_map)
+    if carried:
+        print(f"[CACHE CN] Carried forward multi-year history for {carried} tickers")
+        ok_cnt += carried
 
     stocks.sort(key=lambda r: r.get("mc") or 0, reverse=True)
 

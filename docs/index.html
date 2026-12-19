@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=1.7.2" />
+  <link rel="stylesheet" href="./styles.css?v=1.8.0" />
 </head>
 <body>
   <header class="topbar">
@@ -18,7 +18,7 @@
         <div>
           <div class="brand-title-row">
             <h1 class="brand-title" id="brand-title">美股股东回报筛选器</h1>
-            <span class="version-badge mono" id="app-version" title="当前前端版本">v1.7.2</span>
+            <span class="version-badge mono" id="app-version" title="当前前端版本">v1.8.0</span>
           </div>
           <p class="brand-sub" id="brand-sub">全美股 · 净利润率 &amp; 现金分红 + 净回购注销（扣除增发稀释）</p>
         </div>
@@ -213,6 +213,22 @@
 
     <!-- Data Table -->
     <section class="panel table-panel" aria-label="筛选结果列表">
+      <div class="mobile-sort-bar" aria-label="移动端排序">
+        <label class="mobile-sort-label" for="mobile-sort-select">排序方式</label>
+        <div class="mobile-sort-controls">
+          <select id="mobile-sort-select">
+            <option value="mc" selected>按市值</option>
+            <option value="active_ty">按综合股息率</option>
+            <option value="nm">按净利润率</option>
+            <option value="dy">按现金股息率</option>
+            <option value="active_by">按净回购注销率</option>
+            <option value="p">按股价</option>
+            <option value="t">按代码</option>
+          </select>
+          <button type="button" class="btn btn-ghost btn-sm mono" id="mobile-sort-dir" title="切换升降序">降序 ▼</button>
+        </div>
+      </div>
+
       <div class="table-scroll">
         <table class="screener-table" id="screener-table">
           <thead>
@@ -515,6 +531,6 @@
     <button type="button" class="toast-undo" id="btn-toast-undo">撤销</button>
   </div>
 
-  <script src="./app.js?v=1.7.2"></script>
+  <script src="./app.js?v=1.8.0"></script>
 </body>
 </html>

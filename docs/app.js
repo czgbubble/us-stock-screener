@@ -1216,21 +1216,21 @@
               }
             </div>
           </td>
-          <td><span class="sector-tag">${escHtml(s.s || "Other")}</span></td>
-          <td class="num">${fmtMoney(s.mc)}</td>
-          <td class="num">${fmtPrice(s.p)}</td>
-          <td class="num">
+          <td class="cell-sector" data-label="行业"><span class="sector-tag">${escHtml(s.s || "Other")}</span></td>
+          <td class="num" data-label="市值">${fmtMoney(s.mc)}</td>
+          <td class="num" data-label="股价">${fmtPrice(s.p)}</td>
+          <td class="num" data-label="净利润率">
             <span class="margin-pill ${nmHigh ? "high" : ""}">${fmtPct(s.nm)}</span>
           </td>
-          <td class="num">
+          <td class="num cell-yield" data-label="综合股息率">
             <div class="yield-cell">
               <span class="yield-total ${tyClass}">${fmtPct(ty)}</span>
               ${buildYieldBar(s.dy, STATE.mode === "dy" ? 0 : by)}
             </div>
           </td>
-          <td class="num ${dyClass}">${fmtPct(s.dy)}</td>
-          <td class="num ${byClass}">${STATE.mode === "dy" ? "—" : fmtPct(by, true)}</td>
-          <td class="period-cell">${buildStreakCell(s)}</td>
+          <td class="num ${dyClass}" data-label="现金股息率">${fmtPct(s.dy)}</td>
+          <td class="num ${byClass}" data-label="净回购注销率">${STATE.mode === "dy" ? "—" : fmtPct(by, true)}</td>
+          <td class="period-cell" data-label="历年达标">${buildStreakCell(s)}</td>
           <td class="action-cell">
             <div class="row-actions">
               <button
@@ -1724,6 +1724,20 @@
       document.querySelector('.mode-btn[data-mode="sry"]').click();
     });
 
+    // Sync sort UI (desktop headers + mobile sort bar)
+    const syncSortUI = () => {
+      document.querySelectorAll("th.sortable").forEach((el) => {
+        el.classList.remove("active-sort", "sort-asc", "sort-desc");
+        if (el.dataset.sort === STATE.sortKey) {
+          el.classList.add("active-sort", STATE.sortDir === "asc" ? "sort-asc" : "sort-desc");
+        }
+      });
+      const mobSel = $("mobile-sort-select");
+      const mobDir = $("mobile-sort-dir");
+      if (mobSel) mobSel.value = STATE.sortKey;
+      if (mobDir) mobDir.textContent = STATE.sortDir === "asc" ? "升序 ▲" : "降序 ▼";
+    };
+
     // Table sorting
     document.querySelectorAll("th.sortable").forEach((th) => {
       th.addEventListener("click", () => {
@@ -1734,14 +1748,32 @@
           STATE.sortKey = key;
           STATE.sortDir = key === "t" || key === "s" ? "asc" : "desc";
         }
-        document.querySelectorAll("th.sortable").forEach((el) => {
-          el.classList.remove("active-sort", "sort-asc", "sort-desc");
-        });
-        th.classList.add("active-sort", STATE.sortDir === "asc" ? "sort-asc" : "sort-desc");
+        syncSortUI();
         STATE.page = 1;
         applyFiltersAndSort();
       });
     });
+
+    // Mobile sort bar
+    const mobSortSel = $("mobile-sort-select");
+    const mobSortDir = $("mobile-sort-dir");
+    if (mobSortSel) {
+      mobSortSel.addEventListener("change", (e) => {
+        STATE.sortKey = e.target.value;
+        STATE.sortDir = STATE.sortKey === "t" || STATE.sortKey === "s" ? "asc" : "desc";
+        syncSortUI();
+        STATE.page = 1;
+        applyFiltersAndSort();
+      });
+    }
+    if (mobSortDir) {
+      mobSortDir.addEventListener("click", () => {
+        STATE.sortDir = STATE.sortDir === "desc" ? "asc" : "desc";
+        syncSortUI();
+        STATE.page = 1;
+        applyFiltersAndSort();
+      });
+    }
 
     // Table row clicks: Heart, Exclude, or Detail Drawer
     $("table-body").addEventListener("click", (e) => {

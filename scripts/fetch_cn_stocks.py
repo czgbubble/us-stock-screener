@@ -416,8 +416,8 @@ def main() -> int:
     parser.add_argument(
         "--workers",
         type=int,
-        default=6,
-        help="Concurrent workers for Yahoo Finance multi-year fetch (default: 6)",
+        default=4,
+        help="Concurrent workers for Yahoo Finance multi-year fetch (default: 4)",
     )
     parser.add_argument(
         "--limit",
@@ -425,13 +425,25 @@ def main() -> int:
         default=0,
         help="Optional limit on number of stocks to enrich (for debugging)",
     )
+    parser.add_argument(
+        "--shard-index",
+        type=int,
+        default=0,
+        help="0-based shard index for parallel execution (default: 0)",
+    )
+    parser.add_argument(
+        "--shard-count",
+        type=int,
+        default=1,
+        help="Total number of parallel shards (default: 1 = no sharding)",
+    )
     args = parser.parse_args()
 
-    from cache_utils import carry_forward_missing_history, load_previous_by_ticker
+    from cache_utils import carry_forward_missing_history, load_previous_by_ticker, select_shard
 
     t0 = time.time()
     out_path = Path(args.output)
-    prev_map = load_previous_by_ticker(out_path)
+    prev_map = load_previous_by_ticker(out_path) if args.shard_count <= 1 else {}
     stocks = fetch_tradingview_cn_universe()
 
     candidates = [
@@ -439,12 +451,16 @@ def main() -> int:
         for idx, s in enumerate(stocks)
         if (s.get("nm") is not None and s["nm"] >= args.min_enrich_margin) or idx < 300
     ]
+    total_candidates = len(candidates)
+    if args.shard_count > 1:
+        candidates = select_shard(candidates, args.shard_index, args.shard_count)
     if args.limit > 0:
         candidates = candidates[: args.limit]
 
+    shard_tag = f" [shard {args.shard_index + 1}/{args.shard_count} of {total_candidates}]" if args.shard_count > 1 else ""
     print(
-        f"[ENRICH CN] Fetching multi-year Net Margin, Dividends & Diluted Shares via yfinance "
-        f"for {len(candidates)} candidate A-share stocks (workers={args.workers})..."
+        f"[ENRICH CN] Fetching multi-year Net Margin, Dividends & Share Issued via yfinance "
+        f"for {len(candidates)} candidate A-share stocks{shard_tag} (workers={args.workers})..."
     )
 
     done_cnt = 0
@@ -465,10 +481,11 @@ def main() -> int:
                     f"({ok_cnt} enriched with multi-year history) in {elapsed_so_far:.1f}s"
                 )
 
-    carried = carry_forward_missing_history(stocks, prev_map)
-    if carried:
-        print(f"[CACHE CN] Carried forward multi-year history for {carried} tickers")
-        ok_cnt += carried
+    if args.shard_count <= 1:
+        carried = carry_forward_missing_history(stocks, prev_map)
+        if carried:
+            print(f"[CACHE CN] Carried forward multi-year history for {carried} tickers")
+            ok_cnt += carried
 
     stocks.sort(key=lambda r: r.get("mc") or 0, reverse=True)
 

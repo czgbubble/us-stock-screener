@@ -29,7 +29,11 @@ jobs:
   fetch-us:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'us' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,20 +42,28 @@ jobs:
           cache: "pip"
           cache-dependency-path: "scripts/requirements.txt"
       - run: pip install -r scripts/requirements.txt
-      - name: Fetch US stocks
+      - name: Fetch US shard ${{ matrix.shard }}/5
         env:
           PYTHONUNBUFFERED: "1"
-        run: python scripts/fetch_us_stocks.py --output docs/data/stocks.json
+        run: >
+          python scripts/fetch_us_stocks.py
+          --output shards/shard_us_${{ matrix.shard }}.json
+          --shard-index ${{ matrix.shard }}
+          --shard-count 5
       - uses: actions/upload-artifact@v4
         with:
-          name: data-us
-          path: docs/data/stocks.json
+          name: shard-us-${{ matrix.shard }}
+          path: shards/shard_us_${{ matrix.shard }}.json
           retention-days: 1
 
   fetch-jp:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'jp' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -60,20 +72,28 @@ jobs:
           cache: "pip"
           cache-dependency-path: "scripts/requirements.txt"
       - run: pip install -r scripts/requirements.txt
-      - name: Fetch JP stocks
+      - name: Fetch JP shard ${{ matrix.shard }}/4
         env:
           PYTHONUNBUFFERED: "1"
-        run: python scripts/fetch_jp_stocks.py --output docs/data/stocks_jp.json
+        run: >
+          python scripts/fetch_jp_stocks.py
+          --output shards/shard_jp_${{ matrix.shard }}.json
+          --shard-index ${{ matrix.shard }}
+          --shard-count 4
       - uses: actions/upload-artifact@v4
         with:
-          name: data-jp
-          path: docs/data/stocks_jp.json
+          name: shard-jp-${{ matrix.shard }}
+          path: shards/shard_jp_${{ matrix.shard }}.json
           retention-days: 1
 
   fetch-hk:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'hk' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -82,20 +102,28 @@ jobs:
           cache: "pip"
           cache-dependency-path: "scripts/requirements.txt"
       - run: pip install -r scripts/requirements.txt
-      - name: Fetch HK stocks
+      - name: Fetch HK shard ${{ matrix.shard }}/2
         env:
           PYTHONUNBUFFERED: "1"
-        run: python scripts/fetch_hk_stocks.py --output docs/data/stocks_hk.json
+        run: >
+          python scripts/fetch_hk_stocks.py
+          --output shards/shard_hk_${{ matrix.shard }}.json
+          --shard-index ${{ matrix.shard }}
+          --shard-count 2
       - uses: actions/upload-artifact@v4
         with:
-          name: data-hk
-          path: docs/data/stocks_hk.json
+          name: shard-hk-${{ matrix.shard }}
+          path: shards/shard_hk_${{ matrix.shard }}.json
           retention-days: 1
 
   fetch-cn:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.market == 'all' || inputs.market == 'cn' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -104,26 +132,36 @@ jobs:
           cache: "pip"
           cache-dependency-path: "scripts/requirements.txt"
       - run: pip install -r scripts/requirements.txt
-      - name: Fetch CN A-share stocks
+      - name: Fetch CN shard ${{ matrix.shard }}/5
         env:
           PYTHONUNBUFFERED: "1"
-        run: python scripts/fetch_cn_stocks.py --output docs/data/stocks_cn.json
+        run: >
+          python scripts/fetch_cn_stocks.py
+          --output shards/shard_cn_${{ matrix.shard }}.json
+          --shard-index ${{ matrix.shard }}
+          --shard-count 5
       - uses: actions/upload-artifact@v4
         with:
-          name: data-cn
-          path: docs/data/stocks_cn.json
+          name: shard-cn-${{ matrix.shard }}
+          path: shards/shard_cn_${{ matrix.shard }}.json
           retention-days: 1
 
   commit-datasets:
     needs: [fetch-us, fetch-jp, fetch-hk, fetch-cn]
-    if: ${{ always() && (needs.fetch-us.result == 'success' || needs.fetch-jp.result == 'success' || needs.fetch-hk.result == 'success' || needs.fetch-cn.result == 'success') }}
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: actions/download-artifact@v4
         with:
-          path: docs/data
+          pattern: shard-*
+          path: shards
           merge-multiple: true
+      - name: Merge market shards into final datasets
+        run: python scripts/merge_shards.py --shards-dir shards
       - name: Commit updated datasets
         run: |
           git config user.name "github-actions[bot]"

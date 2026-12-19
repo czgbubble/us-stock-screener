@@ -10,10 +10,28 @@ while keeping today's fresh TradingView price, market cap, TTM margin, and divid
 from __future__ import annotations
 
 import json
+import zlib
 from pathlib import Path
 from typing import Any, Dict, List
 
 SHARE_BASIS = "share_issued"
+
+
+def select_shard(
+    items: List[Dict[str, Any]],
+    shard_index: int,
+    shard_count: int,
+) -> List[Dict[str, Any]]:
+    """Deterministically assign each ticker to exactly one shard using CRC32."""
+    if shard_count <= 1:
+        return items
+    if shard_index < 0 or shard_index >= shard_count:
+        raise ValueError(f"Invalid shard_index={shard_index} for shard_count={shard_count}")
+    return [
+        s
+        for s in items
+        if (zlib.crc32(str(s.get("t", "")).encode("utf-8")) & 0xFFFFFFFF) % shard_count == shard_index
+    ]
 
 
 def load_previous_by_ticker(out_path: Path) -> Dict[str, Dict[str, Any]]:
@@ -55,3 +73,4 @@ def carry_forward_missing_history(
         s["ty"] = round(dy + sry, 2) if sry is not None else round(dy, 2)
         carried += 1
     return carried
+

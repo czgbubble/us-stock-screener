@@ -86,6 +86,13 @@ def merge_market(market: str, shard_files: List[Path], out_path: Path) -> bool:
                     existing["sh_prev"] = s.get("sh_prev")
                     existing["sh_per"] = s.get("sh_per") or existing.get("sh_per", "")
                     existing["per"] = s.get("per") or existing.get("per", "TTM")
+                if "A+B合并" in (s.get("sh_per") or ""):
+                    if s.get("ni") is not None:
+                        existing["ni"] = s["ni"]
+                    if s.get("rev") is not None:
+                        existing["rev"] = s["rev"]
+                    if s.get("nm") is not None:
+                        existing["nm"] = s["nm"]
                 dy = existing.get("dy") or 0.0
                 sry = existing.get("sry")
                 existing["ty"] = round(dy + sry, 2) if sry is not None else round(dy, 2)

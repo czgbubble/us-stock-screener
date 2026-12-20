@@ -322,6 +322,41 @@ def enrich_single_stock(stock: Dict[str, Any]) -> bool:
                 except Exception:
                     pass
 
+    # For verified UP-C / multi-class (A+B) issuers, revenue is 100% consolidated while
+    # Yahoo "Net Income" only reflects Class A attributable profit (deducting Class B
+    # noncontrolling interests). Switch to Consolidated Net Income so numerator & denominator match.
+    if used_multiclass:
+        ni_consol_map = _get_row_by_date(inc, ["Net Income Including Noncontrolling Interests"])
+        if ni_consol_map:
+            ni_map = ni_consol_map
+            # Also update top-level TTM ni & nm using consolidated 4-quarter sum (fallback: latest FY)
+            ttm_ni_val = None
+            ttm_rev_val = stock.get("rev")
+            try:
+                q_inc = tk.quarterly_income_stmt
+                q_ni = _get_row_by_date(q_inc, ["Net Income Including Noncontrolling Interests"])
+                q_dates = sorted(q_ni.keys(), reverse=True)
+                if len(q_dates) >= 4:
+                    ttm_ni_val = sum(q_ni[d] for d in q_dates[:4])
+                    q_rev = _get_row_by_date(q_inc, ["Total Revenue", "Operating Revenue"])
+                    if all(d in q_rev for d in q_dates[:4]):
+                        q_rev_sum = sum(q_rev[d] for d in q_dates[:4])
+                        if q_rev_sum > 0:
+                            ttm_rev_val = q_rev_sum
+            except Exception:
+                pass
+            if ttm_ni_val is None and ni_map:
+                latest_ni_d = max(ni_map.keys())
+                ttm_ni_val = ni_map[latest_ni_d]
+                if latest_ni_d in rev_map and rev_map[latest_ni_d] > 0:
+                    ttm_rev_val = rev_map[latest_ni_d]
+            if ttm_ni_val is not None and ttm_rev_val and ttm_rev_val > 0:
+                nm_consol = (ttm_ni_val / ttm_rev_val) * 100.0
+                if -500.0 <= nm_consol <= 500.0:
+                    stock["ni"] = int(round(ttm_ni_val))
+                    stock["rev"] = int(round(ttm_rev_val))
+                    stock["nm"] = round(nm_consol, 2)
+
     # Build monthly price & dividend lookup from 7-year history (split-adjusted Close & Dividends)
     px_pts: List[Tuple[dt.date, float]] = []
     div_pts: List[Tuple[dt.date, float]] = []

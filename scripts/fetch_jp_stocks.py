@@ -40,7 +40,7 @@ TV_HEADERS = {
 }
 
 EXCLUDE_NAME_PATTERNS = re.compile(
-    r"\b(etf|etn|reit|fund|trust|investment corporation|preferred|warrant)\b",
+    r"\b(etf|etn|preferred|warrant|warrants)\b",
     re.IGNORECASE,
 )
 

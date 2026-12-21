@@ -19,7 +19,7 @@
       dataUrl: "./data/stocks.json",
       currency: "USD",
       title: "美股股东回报筛选器",
-      sub: "全美股 · 净利润率 & 现金分红 + 净回购注销（扣除增发稀释）",
+      sub: "全美股 · 净利润率 & 现金分红 + 净注销",
       searchPlaceholder: "全局搜索任意美股代码或公司名 (如 AAPL, NVDA, Visa)...",
       mcapOptions: [
         { val: "0", label: "全部市值" },
@@ -35,7 +35,7 @@
       dataUrl: "./data/stocks_jp.json",
       currency: "JPY",
       title: "日股股东回报筛选器",
-      sub: "全日股 (TSE) · 净利润率 & 现金分红 + 净回购注销（扣除增发稀释）",
+      sub: "全日股 TSE · 净利润率 & 现金分红 + 净注销",
       searchPlaceholder: "全局搜索任意日股代码或公司名 (如 7203, 8058, Toyota)...",
       mcapOptions: [
         { val: "0", label: "全部市值" },
@@ -51,7 +51,7 @@
       dataUrl: "./data/stocks_hk.json",
       currency: "HKD",
       title: "港股股东回报筛选器",
-      sub: "全港股 (HKEX) · 净利润率 & 现金分红 + 净回购注销（扣除增发稀释）",
+      sub: "全港股 HKEX · 净利润率 & 现金分红 + 净注销",
       searchPlaceholder: "全局搜索任意港股代码或公司名 (如 700, 0700, 9988, Tencent)...",
       mcapOptions: [
         { val: "0", label: "全部市值" },
@@ -67,7 +67,7 @@
       dataUrl: "./data/stocks_cn.json",
       currency: "CNY",
       title: "A股股东回报筛选器",
-      sub: "全A股 (沪深 SSE/SZSE) · 净利润率 & 现金分红 + 净回购注销（扣除增发稀释）",
+      sub: "全A股 沪深 · 净利润率 & 现金分红 + 净注销",
       searchPlaceholder: "全局搜索任意A股代码或中文名 (如 600519, 茅台, 美的)...",
       mcapOptions: [
         { val: "0", label: "全部市值" },
